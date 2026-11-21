@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#080a09" />
+    <meta
+      name="description"
+      content="AEROLOG 航迹 —— 为拍过的每一架飞机留下可检索的私人档案。记录注册号、机位、设备与拍摄时间，支持本地与云端保存。"
+    />
+    <title>AEROLOG 航迹 · 飞行影像档案</title>
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#archive">跳到档案库</a>
+    <div class="grain" aria-hidden="true"></div>
+
+    <svg class="svg-sprite" aria-hidden="true">
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s6-5.4 6-11a6 6 0 1 0-12 0c0 5.6 6 11 6 11Z" /><circle cx="12" cy="10" r="2.2" /></symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M4 10h16" /></symbol>
+      <symbol id="i-hard-drive" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M7 15h.01M11 15h.01M3 12h18" /></symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.4 9.4 4.3 4.3 0 0 1 17 18z" /></symbol>
+      <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.4 9.4 4.3 4.3 0 0 1 17 18zM4 4l16 16" /></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 21h16" /></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 21V9m0 0 5 5m-5-5-5 5M4 3h16" /></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M18.4 10A7 7 0 0 0 6.2 6.2L4 8m16 8-2.2 1.8A7 7 0 0 1 5.6 14" /></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4 20 4.5-1 9.7-9.7a2.1 2.1 0 0 0-3-3L5.5 16zM13.5 7.5l3 3" /></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" /></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+      <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" /><rect x="13" y="4" width="7" height="7" /><rect x="4" y="13" width="7" height="7" /><rect x="13" y="13" width="7" height="7" /></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" /></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="m21 16-5-5L6 20" /></symbol>
+      <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9" /><path d="M18 14v5H5V6h5" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7" /></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 3 20h18z" /><path d="M12 9v5M12 17h.01" /></symbol>
+      <symbol id="i-plane" viewBox="0 0 24 24"><path d="m10 13-7 2v2l7-1 1 5 2 1 1-6 5-1c1.5-.3 2.5-1.2 2.5-2.2 0-.9-.8-1.6-2.2-1.6l-5.3.3-.7-6.5-2-1-1.8 7.2-4.2 1.3" /></symbol>
+      <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3" /><path d="M4.5 5.5v13c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-13M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3" /></symbol>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3c.7 5.2 3.8 8.3 9 9-5.2.7-8.3 3.8-9 9-.7-5.2-3.8-8.3-9-9 5.2-.7 8.3-3.8 9-9Z" /></symbol>
+    </svg>
+
+    <header class="site-header">
+      <div class="topbar">
+        <a class="brand" href="./" aria-label="AEROLOG 航迹首页">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 36 36"><path d="M18 1.5c1.1 8.6 7.9 15.4 16.5 16.5C25.9 19.1 19.1 25.9 18 34.5 16.9 25.9 10.1 19.1 1.5 18 10.1 16.9 16.9 10.1 18 1.5Z" /></svg>
+          </span>
+          <span class="brand-type">
+            <span class="brand-name">AEROLOG<span class="brand-dot">.</span></span>
+            <span class="brand-sub">航迹 · 飞行影像档案</span>
+          </span>
+        </a>
+
+        <nav class="main-nav" aria-label="主导航">
+          <a class="nav-link is-active" href="#archive">档案库 <span class="nav-count" id="navCount">00</span></a>
+          <button class="nav-link" type="button" data-open-data>存储与数据</button>
+        </nav>
+
+        <div class="header-actions">
+          <button class="storage-pill" id="storagePill" type="button" data-open-data>
+            <span class="status-dot" id="storageDot"></span>
+            <span id="storagePillText">本地存储</span>
+          </button>
+          <button class="btn btn-primary header-add" type="button" data-add>
+            <svg class="icon"><use href="#i-plus" /></svg>
+            记录飞机
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero" aria-labelledby="heroTitle">
+        <div class="hero-copy">
+          <div class="eyebrow reveal">
+            <span class="eyebrow-dot"></span>
+            PLANE SPOTTING ARCHIVE
+            <span class="eyebrow-line"></span>
+            <span id="heroYear">2026</span>
+          </div>
+          <h1 class="reveal reveal-1" id="heroTitle">把天空的剪影<br /><span>收进档案。</span></h1>
+          <p class="hero-lede reveal reveal-2">
+            记录每一次快门的时刻、机位与设备。<br />
+            为拍过的每一架飞机，留下一份可检索的私人档案。
+          </p>
+          <div class="hero-actions reveal reveal-3">
+            <button class="btn btn-primary btn-lg" type="button" data-add>
+              <svg class="icon"><use href="#i-plus" /></svg>
+              记录新飞机
+            </button>
+            <button class="btn btn-ghost btn-lg" id="heroImport" type="button">
+              <svg class="icon"><use href="#i-upload" /></svg>
+              导入备份
+            </button>
+          </div>
+          <dl class="hero-stats reveal reveal-4" aria-label="档案统计">
+            <div class="stat">
+              <dt>SIGHTINGS</dt>
+              <dd><span id="statCount">0</span><small>架次</small></dd>
+            </div>
+            <div class="stat">
+              <dt>REGISTRATIONS</dt>
+              <dd><span id="statRegs">0</span><small>注册号</small></dd>
+            </div>
+            <div class="stat">
+              <dt>SPOTS</dt>
+              <dd><span id="statSpots">0</span><small>机位</small></dd>
+            </div>
+            <div class="stat">
+              <dt>DEVICES</dt>
+              <dd><span id="statDevices">0</span><small>设备</small></dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="hero-visual reveal reveal-2">
+          <button class="feature-card" id="featureCard" type="button" aria-label="查看最近一次拍摄">
+            <span class="feature-media">
+              <img id="featureImage" alt="" />
+              <span class="feature-placeholder" id="featurePlaceholder">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plane" /></svg>
+                <span>等待第一条记录</span>
+              </span>
+            </span>
+            <span class="feature-shade" aria-hidden="true"></span>
+            <span class="feature-top">
+              <span class="feature-label"><i></i> LAST SIGHTING</span>
+              <span class="feature-index" id="featureIndex">00 / 00</span>
+            </span>
+            <span class="feature-meta">
+              <span class="feature-reg" id="featureReg">————</span>
+              <span class="feature-type" id="featureType">还没有档案</span>
+            </span>
+            <span class="feature-bottom">
+              <span class="feature-location" id="featureSpot">点击记录你的第一架飞机</span>
+              <span class="feature-date" id="featureDate">——</span>
+            </span>
+            <span class="feature-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          </button>
+          <div class="visual-caption">
+            <span><i class="caption-rule"></i> 编目现场 · 最近一次</span>
+            <span class="caption-hint">点击预览 <svg class="icon"><use href="#i-arrow" /></svg></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="archive" id="archive" aria-labelledby="archiveTitle">
+        <header class="section-head">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-dot"></span> THE COLLECTION</p>
+            <h2 id="archiveTitle">我的机队档案 <sup id="resultCount">00</sup></h2>
+          </div>
+          <div class="view-switch" role="group" aria-label="视图切换">
+            <button class="view-btn is-active" id="gridViewBtn" type="button" aria-label="网格视图" aria-pressed="true">
+              <svg class="icon"><use href="#i-grid" /></svg>
+            </button>
+            <button class="view-btn" id="listViewBtn" type="button" aria-label="列表视图" aria-pressed="false">
+              <svg class="icon"><use href="#i-list" /></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="toolbar">
+          <label class="search-box" for="searchInput">
+            <svg class="icon"><use href="#i-search" /></svg>
+            <input id="searchInput" type="search" placeholder="搜索注册号、机型、航司代码或机位…" autocomplete="off" />
+            <kbd>/</kbd>
+          </label>
+          <div class="toolbar-filters">
+            <button class="livery-filter" id="liveryFilterBtn" type="button" aria-pressed="false" title="只看彩绘涂装">
+              <svg class="icon"><use href="#i-spark" /></svg>
+              <span>仅看彩绘</span>
+              <span class="livery-filter-count" id="liveryFilterCount">0</span>
+            </button>
+            <label class="select-wrap" for="spotFilter">
+              <span class="sr-only">按机位筛选</span>
+              <select id="spotFilter"><option value="">全部机位</option></select>
+              <svg class="icon"><use href="#i-chevron-right" /></svg>
+            </label>
+            <label class="select-wrap" for="sortSelect">
+              <span class="sr-only">排序方式</span>
+              <select id="sortSelect">
+                <option value="newest">拍摄时间 · 最新</option>
+                <option value="oldest">拍摄时间 · 最早</option>
+                <option value="registration">注册号 · A–Z</option>
+                <option value="recently-added">最近添加</option>
+              </select>
+              <svg class="icon"><use href="#i-chevron-right" /></svg>
+            </label>
+            <button class="filter-reset" id="resetFilters" type="button" hidden>清除筛选</button>
+          </div>
+        </div>
+
+        <div class="demo-notice" id="demoNotice" hidden>
+          <span class="demo-notice-label"><svg class="icon"><use href="#i-spark" /></svg> 示例档案</span>
+          <span id="demoNoticeText">当前包含示例记录，用来展示预览与筛选效果。</span>
+          <button id="clearDemoBtn" type="button">清除示例</button>
+        </div>
+
+        <div class="archive-grid" id="archiveGrid" aria-live="polite"></div>
+
+        <div class="empty-state" id="emptyState" hidden>
+          <div class="empty-graphic" aria-hidden="true">
+            <span class="empty-orbit orbit-1"></span>
+            <span class="empty-orbit orbit-2"></span>
+            <svg viewBox="0 0 24 24"><use href="#i-plane" /></svg>
+          </div>
+          <p class="eyebrow"><span class="eyebrow-dot"></span> CLEAR SKIES</p>
+          <h3 id="emptyTitle">档案还是空的</h3>
+          <p id="emptyCopy">下一次抬头的时候，把那一刻留下来。</p>
+          <div class="empty-actions">
+            <button class="btn btn-primary" type="button" data-add>
+              <svg class="icon"><use href="#i-plus" /></svg>
+              记录第一架飞机
+            </button>
+            <button class="btn btn-ghost" id="emptyImport" type="button">导入备份</button>
+          </div>
+        </div>
+      </section>
+
+      <footer class="site-footer">
+        <div class="footer-brand">
+          <span class="brand-mark brand-mark-sm" aria-hidden="true">
+            <svg viewBox="0 0 36 36"><path d="M18 1.5c1.1 8.6 7.9 15.4 16.5 16.5C25.9 19.1 19.1 25.9 18 34.5 16.9 25.9 10.1 19.1 1.5 18 10.1 16.9 16.9 10.1 18 1.5Z" /></svg>
+          </span>
+          <span>AEROLOG · 航迹</span>
+        </div>
+        <p>为每一次抬头，留下证据。</p>
+        <div class="footer-right">
+          <span id="footerStorage">LOCAL ARCHIVE</span>
+          <span class="footer-sep">/</span>
+          <span>EST. 2026</span>
+        </div>
+      </footer>
+    </main>
+
+    <nav class="mobile-dock" aria-label="移动端导航">
+      <a class="dock-item is-active" href="#archive">
+        <svg class="icon"><use href="#i-database" /></svg>
+        <span>档案</span>
+      </a>
+      <button class="dock-add" type="button" data-add aria-label="记录新飞机">
+        <svg class="icon"><use href="#i-plus" /></svg>
+        <span>记录</span>
+      </button>
+      <button class="dock-item" type="button" data-open-data>
+        <svg class="icon"><use href="#i-cloud" /></svg>
+        <span>数据</span>
+      </button>
+    </nav>
+
+    <!-- Add / edit aircraft -->
+    <dialog class="sheet entry-dialog" id="entryDialog" aria-labelledby="entryDialogTitle">
+      <form class="entry-form" id="entryForm" novalidate>
+        <header class="dialog-head">
+          <div>
+            <p class="eyebrow" id="entryEyebrow"><span class="eyebrow-dot"></span> NEW SIGHTING</p>
+            <h2 id="entryDialogTitle">记录新飞机</h2>
+          </div>
+          <button class="close-btn" type="button" data-close-dialog aria-label="关闭">
+            <svg class="icon"><use href="#i-close" /></svg>
+          </button>
+        </header>
+
+        <div class="entry-layout">
+          <section class="photo-panel" aria-label="飞机照片">
+            <div class="photo-drop" id="photoDrop" role="button" tabindex="0" aria-label="点击或拖拽上传照片">
+              <img id="photoPreview" alt="照片预览" hidden />
+              <div class="photo-placeholder" id="photoPlaceholder">
+                <span class="photo-icon"><svg class="icon"><use href="#i-image" /></svg></span>
+                <strong>放入这一架的照片</strong>
+                <span>点击选择 / 拖拽到此处</span>
+                <small>JPG · PNG · WebP · 自动压缩</small>
+              </div>
+              <div class="photo-loading" id="photoLoading" hidden><span class="spinner"></span>正在处理照片…</div>
+              <div class="photo-change" id="photoChange" hidden>点击更换照片</div>
+            </div>
+            <input id="photoInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
+            <div class="photo-tools">
+              <span id="photoFileInfo">未选择照片</span>
+              <button type="button" id="removePhoto" hidden>移除</button>
+            </div>
+            <p class="photo-tip">没有照片也可以保存，之后随时补上。</p>
+          </section>
+
+          <section class="form-panel" aria-label="档案信息">
+            <div class="form-scroll">
+              <div class="form-grid">
+                <label class="field field-wide">
+                  <span class="field-label">飞机注册号 <em>必填</em></span>
+                  <input
+                    class="input input-reg"
+                    id="registration"
+                    name="registration"
+                    type="text"
+                    placeholder="B-20D8"
+                    autocomplete="off"
+                    spellcheck="false"
+                    maxlength="40"
+                    required
+                  />
+                  <span class="field-error" id="registrationError"></span>
+                </label>
+
+                <label class="field">
+                  <span class="field-label">机型</span>
+                  <input class="input" id="aircraftType" name="aircraftType" type="text" placeholder="Airbus A350-900" list="aircraftTypeList" maxlength="120" />
+                </label>
+
+                <label class="field">
+                  <span class="field-label">航司代码 <em>IATA</em></span>
+                  <input
+                    class="input input-code"
+                    id="airlineCode"
+                    name="airlineCode"
+                    type="text"
+                    placeholder="MU / CA / CZ"
+                    list="airlineCodeList"
+                    autocomplete="off"
+                    autocapitalize="characters"
+                    aria-describedby="airlineNameHint"
+                    spellcheck="false"
+                    maxlength="8"
+                  />
+                  <span class="field-hint" id="airlineNameHint">输入 IATA 代码，例如 MU</span>
+                </label>
+
+                <label class="field">
+                  <span class="field-label">拍摄时间 <em>必填</em></span>
+                  <input class="input" id="shotAt" name="shotAt" type="datetime-local" required />
+                  <span class="field-error" id="shotAtError"></span>
+                </label>
+
+                <label class="field">
+                  <span class="field-label">机场</span>
+                  <input class="input" id="airport" name="airport" type="text" placeholder="上海虹桥 · SHA" list="airportList" maxlength="120" />
+                </label>
+
+                <label class="field">
+                  <span class="field-label">机位</span>
+                  <input class="input" id="spot" name="spot" type="text" placeholder="T2 南侧围栏" list="spotList" maxlength="160" />
+                </label>
+
+                <label class="field">
+                  <span class="field-label">拍摄设备</span>
+                  <input class="input" id="device" name="device" type="text" placeholder="Sony A7 IV / iPhone 16 Pro" list="deviceList" maxlength="120" />
+                </label>
+
+                <label class="field">
+                  <span class="field-label">镜头 / 焦距</span>
+                  <input class="input" id="lens" name="lens" type="text" placeholder="200–600mm" maxlength="120" />
+                </label>
+
+                <div class="field livery-field">
+                  <span class="field-label">彩绘涂装</span>
+                  <div class="livery-choice" role="group" aria-label="是否为彩绘涂装">
+                    <button class="livery-choice-btn is-active" type="button" data-livery-choice="no" aria-pressed="true">否</button>
+                    <button class="livery-choice-btn" type="button" data-livery-choice="yes" aria-pressed="false">是</button>
+                  </div>
+                </div>
+
+                <label class="field field-wide livery-name-field" id="liveryNameField" hidden>
+                  <span class="field-label">彩绘名称 <em>选填</em></span>
+                  <input
+                    class="input"
+                    id="liveryName"
+                    name="liveryName"
+                    type="text"
+                    placeholder="例如：Hello Kitty 彩绘 / 星空联盟号"
+                    list="liveryNameList"
+                    maxlength="120"
+                  />
+                  <span class="field-hint">开启彩绘后填写，用于在档案库中快速识别</span>
+                </label>
+
+                <label class="field field-wide">
+                  <span class="field-label">备注</span>
+                  <textarea class="input textarea" id="notes" name="notes" rows="3" placeholder="天气、光线、当时的心情，或任何值得记住的细节…" maxlength="2000"></textarea>
+                </label>
+              </div>
+
+              <datalist id="aircraftTypeList"></datalist>
+              <datalist id="airlineCodeList"></datalist>
+              <datalist id="liveryNameList"></datalist>
+              <datalist id="airportList"></datalist>
+              <datalist id="spotList"></datalist>
+              <datalist id="deviceList"></datalist>
+            </div>
+
+            <footer class="form-footer">
+              <p class="save-destination">
+                <span class="status-dot" id="formStorageDot"></span>
+                保存至 <strong id="formStorageText">本地浏览器</strong>
+              </p>
+              <div class="form-actions">
+                <button class="btn btn-ghost" type="button" data-close-dialog>取消</button>
+                <button class="btn btn-primary" id="saveEntryBtn" type="submit">
+                  <span id="saveEntryText">保存档案</span>
+                  <svg class="icon"><use href="#i-arrow" /></svg>
+                </button>
+              </div>
+            </footer>
+          </section>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Preview an entry -->
+    <dialog class="detail-dialog" id="detailDialog" tabindex="-1" aria-labelledby="detailReg">
+      <div class="detail-shell">
+        <button class="close-btn detail-close" type="button" data-close-dialog aria-label="关闭预览">
+          <svg class="icon"><use href="#i-close" /></svg>
+        </button>
+
+        <div class="detail-photo">
+          <img class="detail-photo-bg" id="detailPhotoBg" alt="" aria-hidden="true" />
+          <img class="detail-image" id="detailImage" alt="" />
+          <div class="detail-photo-empty" id="detailPhotoEmpty">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plane" /></svg>
+            <span>NO PHOTOGRAPH</span>
+          </div>
+          <span class="detail-photo-label">SIGHTING / <span id="detailPhotoNo">01</span></span>
+          <button class="detail-original" id="openOriginalBtn" type="button">
+            <svg class="icon"><use href="#i-external" /></svg> 查看原图
+          </button>
+        </div>
+
+        <div class="detail-info">
+          <div class="detail-scroll">
+            <div class="detail-kicker">
+              <span><span class="eyebrow-dot"></span> ARCHIVE ENTRY</span>
+              <span class="demo-chip" id="detailDemo" hidden>示例档案</span>
+            </div>
+            <h2 class="detail-reg" id="detailReg">B-20D8</h2>
+            <p class="detail-type" id="detailType">Airbus A350-900</p>
+            <p class="detail-airline" id="detailAirline">MU · 中国东方航空</p>
+            <p class="detail-livery" id="detailLivery" hidden>
+              <svg class="icon"><use href="#i-spark" /></svg>
+              <span id="detailLiveryText"></span>
+            </p>
+
+            <dl class="detail-grid">
+              <div>
+                <dt><svg class="icon"><use href="#i-calendar" /></svg> 拍摄时间</dt>
+                <dd id="detailDate">—</dd>
+              </div>
+              <div>
+                <dt><svg class="icon"><use href="#i-pin" /></svg> 机位</dt>
+                <dd id="detailSpot">—</dd>
+              </div>
+              <div>
+                <dt><svg class="icon"><use href="#i-camera" /></svg> 拍摄设备</dt>
+                <dd id="detailDevice">—</dd>
+              </div>
+              <div>
+                <dt><svg class="icon"><use href="#i-image" /></svg> 镜头</dt>
+                <dd id="detailLens">—</dd>
+              </div>
+            </dl>
+
+            <div class="detail-notes" id="detailNotes"></div>
+
+            <div class="detail-actions">
+              <button class="btn btn-primary" id="editEntryBtn" type="button">
+                <svg class="icon"><use href="#i-edit" /></svg> 编辑档案
+              </button>
+              <button class="icon-btn danger" id="deleteEntryBtn" type="button" aria-label="删除档案">
+                <svg class="icon"><use href="#i-trash" /></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="detail-nav">
+            <button class="icon-btn" id="prevEntryBtn" type="button" aria-label="上一架飞机">
+              <svg class="icon"><use href="#i-chevron-left" /></svg>
+            </button>
+            <span id="detailPosition">01 / 06</span>
+            <button class="icon-btn" id="nextEntryBtn" type="button" aria-label="下一架飞机">
+              <svg class="icon"><use href="#i-chevron-right" /></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Storage and data -->
+    <dialog class="sheet data-dialog" id="dataDialog" tabindex="-1" aria-labelledby="dataDialogTitle">
+      <header class="dialog-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-dot"></span> STORAGE & DATA</p>
+          <h2 id="dataDialogTitle">存储与数据</h2>
+        </div>
+        <button class="close-btn" type="button" data-close-dialog aria-label="关闭">
+          <svg class="icon"><use href="#i-close" /></svg>
+        </button>
+      </header>
+
+      <div class="data-body">
+        <section class="data-section">
+          <div class="section-label-row">
+            <h3>保存位置</h3>
+            <span class="data-current" id="dataCurrentLabel">当前：本地</span>
+          </div>
+          <div class="mode-grid">
+            <button class="mode-card" type="button" data-mode="local">
+              <span class="mode-icon"><svg class="icon"><use href="#i-hard-drive" /></svg></span>
+              <span class="mode-copy">
+                <strong>本地存储</strong>
+                <small>保存在当前浏览器，不上传网络</small>
+              </span>
+              <span class="mode-check"><svg class="icon"><use href="#i-check" /></svg></span>
+            </button>
+            <button class="mode-card" type="button" data-mode="cloud">
+              <span class="mode-icon"><svg class="icon"><use href="#i-cloud" /></svg></span>
+              <span class="mode-copy">
+                <strong>云端存储</strong>
+                <small>保存在此应用的服务端，可跨设备访问</small>
+              </span>
+              <span class="mode-check"><svg class="icon"><use href="#i-check" /></svg></span>
+            </button>
+          </div>
+          <div class="cloud-status" id="cloudStatus">
+            <span class="status-dot"></span>
+            <span id="cloudStatusText">正在检测云端服务…</span>
+            <button class="text-btn" id="refreshCloudBtn" type="button">
+              <svg class="icon"><use href="#i-refresh" /></svg> 刷新
+            </button>
+          </div>
+        </section>
+
+        <section class="data-summary" aria-label="当前数据概览">
+          <div><span>当前档案</span><strong id="dataEntryCount">0</strong></div>
+          <div><span>含照片</span><strong id="dataPhotoCount">0</strong></div>
+          <div><span>档案体积</span><strong id="dataSize">0 KB</strong></div>
+        </section>
+
+        <section class="data-section">
+          <h3>备份与迁移</h3>
+          <div class="data-actions">
+            <button class="data-action" id="exportBtn" type="button">
+              <span class="action-icon"><svg class="icon"><use href="#i-download" /></svg></span>
+              <span><strong>导出备份</strong><small>下载为 JSON，包含照片</small></span>
+              <svg class="icon action-arrow"><use href="#i-arrow" /></svg>
+            </button>
+            <button class="data-action" id="importBtn" type="button">
+              <span class="action-icon"><svg class="icon"><use href="#i-upload" /></svg></span>
+              <span><strong>导入备份</strong><small>合并一个 AEROLOG JSON 文件</small></span>
+              <svg class="icon action-arrow"><use href="#i-arrow" /></svg>
+            </button>
+            <button class="data-action" id="transferBtn" type="button">
+              <span class="action-icon"><svg class="icon"><use href="#i-cloud" /></svg></span>
+              <span><strong id="transferTitle">同步到云端</strong><small id="transferCopy">把本机档案合并到云端</small></span>
+              <svg class="icon action-arrow"><use href="#i-arrow" /></svg>
+            </button>
+            <button class="data-action" id="refreshDataBtn" type="button">
+              <span class="action-icon"><svg class="icon"><use href="#i-refresh" /></svg></span>
+              <span><strong>重新载入</strong><small>从当前保存位置读取最新数据</small></span>
+              <svg class="icon action-arrow"><use href="#i-arrow" /></svg>
+            </button>
+          </div>
+        </section>
+
+        <section class="data-section danger-zone">
+          <h3>危险操作</h3>
+          <div class="danger-actions">
+            <button class="text-btn" id="removeDemoBtn" type="button">移除全部示例档案</button>
+            <button class="text-btn danger-text" id="clearAllBtn" type="button">清空当前存储</button>
+          </div>
+          <p class="data-note">清空后无法恢复，建议先导出一份备份。云端模式需要 Node 服务处于运行状态。</p>
+        </section>
+      </div>
+    </dialog>
+
+    <!-- Confirmation -->
+    <dialog class="confirm-dialog" id="confirmDialog" aria-labelledby="confirmTitle">
+      <div class="confirm-icon"><svg class="icon"><use href="#i-alert" /></svg></div>
+      <h2 id="confirmTitle">确认操作</h2>
+      <p id="confirmMessage"></p>
+      <div class="confirm-actions">
+        <button class="btn btn-ghost" id="confirmCancel" type="button">取消</button>
+        <button class="btn btn-danger" id="confirmOk" type="button">确认</button>
+      </div>
+    </dialog>
+
+    <input type="file" id="importFile" accept="application/json,.json" hidden />
+    <div class="toasts" id="toasts" role="status" aria-live="polite" popover="manual"></div>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,113 @@
+/**
+ * Common IATA airline designators used by the airline-code picker.
+ * The list is intentionally practical rather than exhaustive: unknown codes
+ * are still accepted and displayed as entered.
+ */
+export const AIRLINES = [
+  { code: "CA", name: "中国国际航空" },
+  { code: "MU", name: "中国东方航空" },
+  { code: "CZ", name: "中国南方航空" },
+  { code: "HU", name: "海南航空" },
+  { code: "MF", name: "厦门航空" },
+  { code: "3U", name: "四川航空" },
+  { code: "ZH", name: "深圳航空" },
+  { code: "SC", name: "山东航空" },
+  { code: "FM", name: "上海航空" },
+  { code: "KN", name: "中国联合航空" },
+  { code: "GS", name: "天津航空" },
+  { code: "JD", name: "首都航空" },
+  { code: "8L", name: "祥鹏航空" },
+  { code: "PN", name: "西部航空" },
+  { code: "GJ", name: "长龙航空" },
+  { code: "HO", name: "吉祥航空" },
+  { code: "9C", name: "春秋航空" },
+  { code: "BK", name: "奥凯航空" },
+  { code: "QW", name: "青岛航空" },
+  { code: "EU", name: "成都航空" },
+  { code: "NS", name: "河北航空" },
+  { code: "KY", name: "昆明航空" },
+  { code: "TV", name: "西藏航空" },
+  { code: "CX", name: "国泰航空" },
+  { code: "HX", name: "香港航空" },
+  { code: "UO", name: "香港快运" },
+  { code: "NX", name: "澳门航空" },
+  { code: "BR", name: "长荣航空" },
+  { code: "CI", name: "中华航空" },
+  { code: "IT", name: "台湾虎航" },
+  { code: "JL", name: "日本航空" },
+  { code: "NH", name: "全日空" },
+  { code: "MM", name: "乐桃航空" },
+  { code: "KE", name: "大韩航空" },
+  { code: "OZ", name: "韩亚航空" },
+  { code: "7C", name: "济州航空" },
+  { code: "LJ", name: "真航空" },
+  { code: "YP", name: "Air Premia" },
+  { code: "SQ", name: "新加坡航空" },
+  { code: "TR", name: "酷航" },
+  { code: "MH", name: "马来西亚航空" },
+  { code: "AK", name: "亚洲航空" },
+  { code: "FD", name: "泰国亚洲航空" },
+  { code: "TG", name: "泰国国际航空" },
+  { code: "VN", name: "越南航空" },
+  { code: "VJ", name: "越捷航空" },
+  { code: "PR", name: "菲律宾航空" },
+  { code: "5J", name: "宿务太平洋航空" },
+  { code: "GA", name: "印度尼西亚鹰航空" },
+  { code: "QG", name: "连城航空" },
+  { code: "QR", name: "卡塔尔航空" },
+  { code: "EK", name: "阿联酋航空" },
+  { code: "EY", name: "阿提哈德航空" },
+  { code: "TK", name: "土耳其航空" },
+  { code: "SV", name: "沙特阿拉伯航空" },
+  { code: "BA", name: "英国航空" },
+  { code: "VS", name: "维珍大西洋航空" },
+  { code: "AF", name: "法国航空" },
+  { code: "KL", name: "荷兰皇家航空" },
+  { code: "LH", name: "汉莎航空" },
+  { code: "LX", name: "瑞士国际航空" },
+  { code: "OS", name: "奥地利航空" },
+  { code: "SN", name: "布鲁塞尔航空" },
+  { code: "SK", name: "北欧航空" },
+  { code: "AY", name: "芬兰航空" },
+  { code: "IB", name: "伊比利亚航空" },
+  { code: "AZ", name: "ITA 航空" },
+  { code: "TP", name: "葡萄牙航空" },
+  { code: "EI", name: "爱尔兰航空" },
+  { code: "FR", name: "瑞安航空" },
+  { code: "U2", name: "易捷航空" },
+  { code: "W6", name: "维兹航空" },
+  { code: "UA", name: "美国联合航空" },
+  { code: "AA", name: "美国航空" },
+  { code: "DL", name: "达美航空" },
+  { code: "AS", name: "阿拉斯加航空" },
+  { code: "B6", name: "捷蓝航空" },
+  { code: "WN", name: "西南航空" },
+  { code: "AC", name: "加拿大航空" },
+  { code: "WS", name: "西捷航空" },
+  { code: "QF", name: "澳洲航空" },
+  { code: "NZ", name: "新西兰航空" },
+  { code: "VA", name: "维珍澳大利亚航空" },
+  { code: "JQ", name: "捷星航空" },
+  { code: "LA", name: "LATAM 航空" },
+  { code: "AM", name: "墨西哥航空" },
+  { code: "ET", name: "埃塞俄比亚航空" },
+  { code: "MS", name: "埃及航空" },
+  { code: "SA", name: "南非航空" },
+  { code: "KQ", name: "肯尼亚航空" },
+];
+
+export const AIRLINE_BY_CODE = Object.fromEntries(
+  AIRLINES.map((airline) => [airline.code, airline]),
+);
+
+export const AIRLINE_BY_NAME = Object.fromEntries(
+  AIRLINES.map((airline) => [airline.name, airline]),
+);
+
+export function airlineNameForCode(code) {
+  return AIRLINE_BY_CODE[String(code || "").trim().toUpperCase()]?.name || "";
+}
+
+export function airlineCodeForName(name) {
+  return AIRLINE_BY_NAME[String(name || "").trim()]?.code || "";
+}
