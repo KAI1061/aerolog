@@ -55,6 +55,7 @@ export const AIRLINES = [
   { code: "GA", name: "印度尼西亚鹰航空" },
   { code: "QG", name: "连城航空" },
   { code: "QR", name: "卡塔尔航空" },
+  { code: "5X", name: "UPS 联合包裹" },
   { code: "EK", name: "阿联酋航空" },
   { code: "EY", name: "阿提哈德航空" },
   { code: "TK", name: "土耳其航空" },

@@ -21,6 +21,17 @@ const DB_NAME = "aerolog-vault";
 const DB_VERSION = 1;
 const ENTRY_STORE = "entries";
 const META_STORE = "meta";
+const SAMPLE_VERSION = 2;
+
+const CHART_COLORS = [
+  "#d6ff66",
+  "#ffca8f",
+  "#7ddcff",
+  "#c1a7ff",
+  "#ff8f7e",
+  "#93d9a6",
+  "#7a866f",
+];
 
 const state = {
   mode: "local",
@@ -33,6 +44,9 @@ const state = {
   onlyLivery: false,
   sort: "newest",
   view: "grid",
+  pageView: "archive",
+  airlineSuggestions: [],
+  airlineActiveIndex: -1,
   editingId: null,
   pendingPhoto: "",
   formSpecialLivery: false,
@@ -232,9 +246,7 @@ function byteSizeOf(entries) {
   }
 }
 
-function currentYear() {
-  return new Date().getFullYear();
-}
+
 
 /* ---------- IndexedDB local vault ---------- */
 
@@ -352,6 +364,21 @@ async function localList() {
       await idbReplaceAll(entries);
     }
     await idbSetMeta("seeded", true);
+    await idbSetMeta("sampleVersion", SAMPLE_VERSION);
+  } else {
+    const sampleVersion = Number(await idbGetMeta("sampleVersion")) || 0;
+    if (sampleVersion < SAMPLE_VERSION) {
+      // Replace old demo records (and their old artwork) without touching
+      // records the owner added themselves.
+      if (entries.some((entry) => entry.demo)) {
+        entries = [
+          ...entries.filter((entry) => !entry.demo),
+          ...freshDemoEntries(),
+        ];
+        await idbReplaceAll(entries);
+      }
+      await idbSetMeta("sampleVersion", SAMPLE_VERSION);
+    }
   }
   return entries.map(sanitizeEntry).filter(Boolean);
 }
@@ -517,15 +544,27 @@ async function init() {
 
   syncStorageUI();
   renderAll();
+  switchView(location.hash === "#stats" ? "stats" : "archive", { scroll: false });
   document.body.classList.add("is-ready");
 }
 
 function cacheDom() {
   ui.navCount = $("navCount");
+  ui.archiveView = $("archiveView");
+  ui.statsView = $("statsView");
+  ui.statsTotal = $("statsTotal");
+  ui.statsAirportCount = $("statsAirportCount");
+  ui.statsSpotCount = $("statsSpotCount");
+  ui.statsAirlineCount = $("statsAirlineCount");
+  ui.airportChartMeta = $("airportChartMeta");
+  ui.spotChartMeta = $("spotChartMeta");
+  ui.airportDonut = $("airportDonut");
+  ui.spotDonut = $("spotDonut");
+  ui.airportLegend = $("airportLegend");
+  ui.spotLegend = $("spotLegend");
   ui.storagePill = $("storagePill");
   ui.storageDot = $("storageDot");
   ui.storagePillText = $("storagePillText");
-  ui.heroYear = $("heroYear");
   ui.statCount = $("statCount");
   ui.statRegs = $("statRegs");
   ui.statSpots = $("statSpots");
@@ -565,8 +604,11 @@ function cacheDom() {
   ui.registration = $("registration");
   ui.registrationError = $("registrationError");
   ui.aircraftType = $("aircraftType");
+  ui.airlineField = $("airlineField");
   ui.airlineCode = $("airlineCode");
   ui.airlineNameHint = $("airlineNameHint");
+  ui.airlineSuggest = $("airlineSuggest");
+  ui.airlineSuggestList = $("airlineSuggestList");
   ui.liveryChoiceButtons = [...ui.entryDialog.querySelectorAll("[data-livery-choice]")];
   ui.liveryNameField = $("liveryNameField");
   ui.liveryName = $("liveryName");
@@ -643,7 +685,6 @@ function cacheDom() {
   ui.importFile = $("importFile");
   ui.toasts = $("toasts");
   ui.aircraftTypeList = $("aircraftTypeList");
-  ui.airlineCodeList = $("airlineCodeList");
   ui.liveryNameList = $("liveryNameList");
   ui.airportList = $("airportList");
   ui.spotList = $("spotList");
@@ -676,6 +717,7 @@ function renderAll() {
   renderDatalists();
   renderCollection();
   renderDataPanel();
+  renderStatsView();
 }
 
 function renderStats() {
@@ -690,7 +732,6 @@ function renderStats() {
   ui.statSpots.textContent = pad(spots.size);
   ui.statDevices.textContent = pad(devices.size);
   ui.navCount.textContent = pad(total);
-  ui.heroYear.textContent = String(currentYear());
 }
 
 function renderHero() {
@@ -780,20 +821,6 @@ function renderDatalists() {
   fillDatalist(ui.airportList, state.entries.map((entry) => entry.airport));
   fillDatalist(ui.spotList, state.entries.map((entry) => entry.spot));
   fillDatalist(ui.deviceList, state.entries.map((entry) => entry.device));
-
-  const airlineOptions = new Map(AIRLINES.map((airline) => [airline.code, airline.name]));
-  for (const entry of state.entries) {
-    const code = (entry.airlineCode || airlineCodeForName(entry.airline)).toUpperCase();
-    if (!code) continue;
-    airlineOptions.set(code, entry.airline || airlineOptions.get(code) || "");
-  }
-  ui.airlineCodeList.innerHTML = [...airlineOptions.entries()]
-    .sort((a, b) => a[0].localeCompare(b[0], "en", { numeric: true }))
-    .map(
-      ([code, name]) =>
-        `<option value="${escapeAttr(code)}" label="${escapeAttr(name)}">${escapeHtml(name)}</option>`,
-    )
-    .join("");
 }
 
 function computeVisible() {
@@ -1008,6 +1035,147 @@ function renderDataPanel() {
   }
 }
 
+/* ---------- Flight distribution ---------- */
+
+function formatPercent(value) {
+  if (!Number.isFinite(value)) return "0%";
+  const rounded = Math.round(value * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}%`;
+}
+
+function distributionFor(entries, field) {
+  const counts = new Map();
+  for (const entry of entries) {
+    const value = cleanText(entry[field], 160) || "未填写";
+    counts.set(value, (counts.get(value) || 0) + 1);
+  }
+  const sorted = [...counts.entries()].sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "zh-CN", { numeric: true }),
+  );
+  const total = entries.length;
+  const unique = sorted.filter(([name]) => name !== "未填写").length;
+  let items = sorted;
+  if (sorted.length > 7) {
+    const rest = sorted.slice(6);
+    items = sorted.slice(0, 6);
+    items.push([
+      `其他（${rest.length} 项）`,
+      rest.reduce((sum, [, count]) => sum + count, 0),
+    ]);
+  }
+  return {
+    total,
+    unique,
+    items: items.map(([name, count], index) => ({
+      name,
+      count,
+      percent: total ? (count / total) * 100 : 0,
+      color: CHART_COLORS[index % CHART_COLORS.length],
+    })),
+  };
+}
+
+function donutMarkup(distribution) {
+  const radius = 80;
+  const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+  const gap = distribution.items.length > 1 ? 3 : 0;
+  const segments = distribution.items
+    .map((item) => {
+      const length = (item.count / distribution.total) * circumference;
+      const visible = Math.max(0, length - gap);
+      const dash = `${visible.toFixed(2)} ${(circumference - visible).toFixed(2)}`;
+      const circle = `<circle class="donut-segment" cx="110" cy="110" r="${radius}" stroke="${item.color}" stroke-dasharray="${dash}" stroke-dashoffset="${(-offset).toFixed(
+        2,
+      )}" />`;
+      offset += length;
+      return circle;
+    })
+    .join("");
+  const description = distribution.items
+    .map((item) => `${item.name} ${formatPercent(item.percent)}`)
+    .join("，");
+  return `<div class="donut-shell">
+    <svg viewBox="0 0 220 220" role="img" aria-label="${escapeAttr(
+      description || "暂无数据",
+    )}">
+      <circle class="donut-track" cx="110" cy="110" r="${radius}" />
+      <g transform="rotate(-90 110 110)">${segments}</g>
+    </svg>
+    <div class="donut-center">
+      <strong>${distribution.total}</strong>
+      <span>架次</span>
+    </div>
+  </div>`;
+}
+
+function legendMarkup(distribution) {
+  if (!distribution.total || !distribution.items.length) {
+    return '<li class="legend-empty">还没有可统计的数据</li>';
+  }
+  return distribution.items
+    .map(
+      (item) => `<li class="legend-item">
+        <span class="legend-dot" style="--legend-color:${item.color}"></span>
+        <span class="legend-name" title="${escapeAttr(item.name)}">${escapeHtml(item.name)}</span>
+        <span class="legend-value">${item.count}<small>${formatPercent(item.percent)}</small></span>
+      </li>`,
+    )
+    .join("");
+}
+
+function renderDistributionChart(donut, legend, meta, distribution, label) {
+  donut.innerHTML = donutMarkup(distribution);
+  legend.innerHTML = legendMarkup(distribution);
+  meta.textContent = distribution.total ? `${distribution.unique} 个${label}` : "暂无数据";
+}
+
+function renderStatsView() {
+  if (!ui.statsView) return;
+  const airports = distributionFor(state.entries, "airport");
+  const spots = distributionFor(state.entries, "spot");
+  const airlines = new Set(
+    state.entries
+      .map((entry) => entry.airlineCode || entry.airline)
+      .filter(Boolean),
+  );
+  ui.statsTotal.textContent = pad(state.entries.length);
+  ui.statsAirportCount.textContent = pad(airports.unique);
+  ui.statsSpotCount.textContent = pad(spots.unique);
+  ui.statsAirlineCount.textContent = pad(airlines.size);
+  renderDistributionChart(
+    ui.airportDonut,
+    ui.airportLegend,
+    ui.airportChartMeta,
+    airports,
+    "机场",
+  );
+  renderDistributionChart(ui.spotDonut, ui.spotLegend, ui.spotChartMeta, spots, "机位");
+}
+
+function switchView(view, { scroll = true } = {}) {
+  const target = view === "stats" ? "stats" : "archive";
+  state.pageView = target;
+  ui.archiveView.hidden = target !== "archive";
+  ui.statsView.hidden = target !== "stats";
+  for (const element of document.querySelectorAll("[data-view]")) {
+    const active = element.dataset.view === target;
+    element.classList.toggle("is-active", active);
+    if (active) element.setAttribute("aria-current", "page");
+    else element.removeAttribute("aria-current");
+  }
+  document.body.dataset.view = target;
+  document.title =
+    target === "stats"
+      ? "统计 · AEROLOG 航迹"
+      : "AEROLOG 航迹 · 飞行影像档案";
+  if (target === "stats") renderStatsView();
+  if (scroll) {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+  }
+}
+
 /* ---------- Dialogs and overlays ---------- */
 
 function openDialog(dialog) {
@@ -1120,13 +1288,110 @@ function renderPhotoState(info = "") {
     : "未选择照片";
 }
 
-function updateAirlineHint() {
+function updateAirlineHint(matchCount = 0) {
   const code = ui.airlineCode.value.trim().toUpperCase();
-  const name = airlineNameForCode(code);
+  const knownName =
+    airlineNameForCode(code) ||
+    state.entries.find((entry) => entry.airlineCode === code)?.airline ||
+    "";
   ui.airlineNameHint.textContent = !code
     ? "输入 IATA 代码，例如 MU"
-    : name || "未收录该代码，将直接显示代码";
-  ui.airlineNameHint.classList.toggle("is-known", Boolean(name));
+    : knownName ||
+      (matchCount > 0
+        ? `匹配 ${matchCount} 个航司，请从下方选择`
+        : "未收录该代码，将直接显示代码");
+  ui.airlineNameHint.classList.toggle("is-known", Boolean(knownName || matchCount));
+}
+
+function airlineCatalog() {
+  const catalog = new Map(AIRLINES.map((airline) => [airline.code, airline.name]));
+  for (const entry of state.entries) {
+    const code = (entry.airlineCode || airlineCodeForName(entry.airline) || "").toUpperCase();
+    if (code && !catalog.has(code)) {
+      catalog.set(code, entry.airline || "");
+    }
+  }
+  return [...catalog.entries()]
+    .map(([code, name]) => ({ code, name }))
+    .sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
+}
+
+function hideAirlineSuggestions() {
+  state.airlineSuggestions = [];
+  state.airlineActiveIndex = -1;
+  ui.airlineSuggest.hidden = true;
+  ui.airlineCode.setAttribute("aria-expanded", "false");
+  ui.airlineCode.removeAttribute("aria-activedescendant");
+}
+
+function renderAirlineSuggestions() {
+  const query = ui.airlineCode.value.trim().toLowerCase();
+  if (!query) {
+    hideAirlineSuggestions();
+    updateAirlineHint();
+    return;
+  }
+  const matches = airlineCatalog()
+    .filter(
+      (airline) =>
+        airline.code.toLowerCase().startsWith(query) ||
+        airline.name.toLowerCase().includes(query),
+    )
+    .sort((a, b) => {
+      const aPrefix = a.code.toLowerCase().startsWith(query) ? 0 : 1;
+      const bPrefix = b.code.toLowerCase().startsWith(query) ? 0 : 1;
+      return aPrefix - bPrefix || a.code.localeCompare(b.code, "en", { numeric: true });
+    })
+    .slice(0, 30);
+
+  state.airlineSuggestions = matches;
+  state.airlineActiveIndex = -1;
+  updateAirlineHint(matches.length);
+  if (!matches.length) {
+    hideAirlineSuggestions();
+    return;
+  }
+  ui.airlineSuggestList.innerHTML = matches
+    .map(
+      (airline, index) =>
+        `<button class="airline-suggestion" type="button" role="option" tabindex="-1" id="airline-option-${index}" aria-selected="false" data-airline-code="${escapeAttr(
+          airline.code,
+        )}">
+          <span class="airline-suggestion-code">${escapeHtml(airline.code)}</span>
+          <span class="airline-suggestion-name">${escapeHtml(airline.name || "未收录航司")}</span>
+        </button>`,
+    )
+    .join("");
+  ui.airlineSuggest.hidden = false;
+  ui.airlineCode.setAttribute("aria-expanded", "true");
+  ui.airlineCode.removeAttribute("aria-activedescendant");
+  requestAnimationFrame(() => {
+    if (!ui.airlineSuggest.hidden) {
+      ui.airlineSuggest.scrollIntoView({ block: "nearest" });
+    }
+  });
+}
+
+function setAirlineActiveIndex(index) {
+  const options = [...ui.airlineSuggestList.querySelectorAll(".airline-suggestion")];
+  if (!options.length) return;
+  const next = ((index % options.length) + options.length) % options.length;
+  state.airlineActiveIndex = next;
+  options.forEach((option, optionIndex) => {
+    const active = optionIndex === next;
+    option.classList.toggle("is-active", active);
+    option.setAttribute("aria-selected", String(active));
+  });
+  ui.airlineCode.setAttribute("aria-activedescendant", options[next].id);
+  options[next].scrollIntoView({ block: "nearest" });
+}
+
+function selectAirlineSuggestion(code) {
+  ui.airlineCode.value = code.toUpperCase();
+  updateAirlineHint();
+  markFormDirty();
+  ui.airlineCode.focus({ preventScroll: true });
+  hideAirlineSuggestions();
 }
 
 function setLiveryChoice(enabled, { focus = false } = {}) {
@@ -1155,6 +1420,7 @@ function openEntryDialog(entry = null) {
   state.formDirty = false;
   state.photoProcessing = false;
   clearFormErrors();
+  hideAirlineSuggestions();
   ui.entryForm.reset();
   ui.photoInput.value = "";
   ui.photoLoading.hidden = true;
@@ -1220,6 +1486,7 @@ async function requestCloseEntryDialog() {
   state.formDirty = false;
   state.editingId = null;
   state.photoProcessing = false;
+  hideAirlineSuggestions();
   const returnId = state.returnToDetailId;
   state.returnToDetailId = null;
   closeDialog(ui.entryDialog);
@@ -1429,6 +1696,7 @@ async function saveEntry(event) {
     const returnId = state.returnToDetailId;
     state.returnToDetailId = null;
     state.editingId = null;
+    hideAirlineSuggestions();
     closeDialog(ui.entryDialog);
     renderAll();
     showToast(existing ? "档案已更新" : "已收进档案", "success");
@@ -1946,6 +2214,13 @@ function bindEvents() {
     importBackupFile(file);
   });
 
+  for (const element of document.querySelectorAll("[data-view]")) {
+    element.addEventListener("click", () => switchView(element.dataset.view));
+  }
+  document.querySelector(".skip-link")?.addEventListener("click", () => {
+    switchView("archive", { scroll: false });
+  });
+
   ui.featureCard.addEventListener("click", () => {
     if (state.featureEntry) openDetail(state.featureEntry.id);
     else openEntryDialog();
@@ -2001,7 +2276,7 @@ function bindEvents() {
       ui.airlineCode.value = ui.airlineCode.value.toUpperCase().replace(/\s+/g, "");
       const next = Math.min(caret, ui.airlineCode.value.length);
       ui.airlineCode.setSelectionRange(next, next);
-      updateAirlineHint();
+      renderAirlineSuggestions();
     }
     if (event.target === ui.shotAt) {
       ui.shotAt.removeAttribute("aria-invalid");
@@ -2016,6 +2291,52 @@ function bindEvents() {
       markFormDirty();
     });
   }
+
+  ui.airlineCode.addEventListener("focus", () => {
+    if (ui.airlineCode.value.trim()) renderAirlineSuggestions();
+  });
+  ui.airlineCode.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") {
+      if (ui.airlineSuggest.hidden) renderAirlineSuggestions();
+      if (state.airlineSuggestions.length) {
+        event.preventDefault();
+        setAirlineActiveIndex(
+          state.airlineActiveIndex < 0 ? 0 : state.airlineActiveIndex + 1,
+        );
+      }
+    } else if (event.key === "ArrowUp") {
+      if (!ui.airlineSuggest.hidden && state.airlineSuggestions.length) {
+        event.preventDefault();
+        setAirlineActiveIndex(
+          state.airlineActiveIndex < 0
+            ? state.airlineSuggestions.length - 1
+            : state.airlineActiveIndex - 1,
+        );
+      }
+    } else if (event.key === "Enter" && !ui.airlineSuggest.hidden) {
+      if (state.airlineSuggestions.length) {
+        event.preventDefault();
+        const index = state.airlineActiveIndex < 0 ? 0 : state.airlineActiveIndex;
+        selectAirlineSuggestion(state.airlineSuggestions[index].code);
+      }
+    } else if (event.key === "Escape" && !ui.airlineSuggest.hidden) {
+      event.preventDefault();
+      hideAirlineSuggestions();
+    }
+  });
+  ui.airlineCode.addEventListener("blur", (event) => {
+    if (event.relatedTarget && !ui.airlineField.contains(event.relatedTarget)) {
+      hideAirlineSuggestions();
+    }
+  });
+  ui.airlineSuggestList.addEventListener("click", (event) => {
+    const option = event.target.closest("[data-airline-code]");
+    if (!option) return;
+    selectAirlineSuggestion(option.dataset.airlineCode);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!ui.airlineField.contains(event.target)) hideAirlineSuggestions();
+  });
 
   ui.photoDrop.addEventListener("click", () => {
     if (!state.photoProcessing) ui.photoInput.click();
@@ -2116,6 +2437,9 @@ function bindEvents() {
       !event.altKey
     ) {
       event.preventDefault();
+      if (state.pageView !== "archive") {
+        switchView("archive", { scroll: false });
+      }
       ui.searchInput.focus();
     }
     if (event.key === "Escape" && document.activeElement === ui.searchInput) {

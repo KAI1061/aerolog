@@ -6,15 +6,17 @@
 
 ![AEROLOG 桌面端预览](docs/preview-desktop.png)
 
-| 手机端 | 手机端详情预览 |
-| --- | --- |
-| ![手机端预览](docs/preview-mobile.png) | ![手机端详情预览](docs/preview-detail-mobile.png) |
+| 手机端 | 手机端详情预览 | 航司代码候选 |
+| --- | --- | --- |
+| ![手机端预览](docs/preview-mobile.png) | ![手机端详情预览](docs/preview-detail-mobile.png) | ![航司代码候选](docs/preview-airline-mobile.png) |
 
 ## 功能
 
 - **添加与编辑档案**：照片、注册号、机型、航司代码、拍摄时间、机场、机位、设备、镜头、彩绘与备注。
-- **航司代码输入**：使用 `MU`、`CA`、`CZ` 等 IATA 代码，内置常用航司表；选中后自动提示全称，未收录的代码也能直接保存。
+- **航司代码输入**：使用 `MU`、`CA`、`CZ` 等 IATA 代码，内置常用航司表；输入后弹出紧凑的候选面板，按代码前缀筛选，选中后自动补全航司名称。手机端不再调用系统全屏选择器。
 - **彩绘档案**：可标记是否为彩绘，选择「是」后填写彩绘名称；档案卡显示彩绘标签，详情显示彩绘名称。
+- **统计**：底部导航新增「统计」区域，用环形扇形图展示所有档案的机场占比、机位占比，并给出总架次、机场数、机位数、航司数。
+- **更精简的导航**：手机底部只保留「档案 / 记录 / 统计」；数据管理已合并到顶部的存储按钮，点击即可打开存储与数据面板。
 - **照片处理**：选择或拖拽照片，浏览器自动压缩到最长边 1800px，再保存。
 - **预览详情**：大图预览、完整参数、上一架 / 下一架切换、查看原图。
 - **检索与筛选**：按注册号、机型、航司代码、彩绘名称、机位、设备、备注搜索；按机位筛选；一键「仅看彩绘」；按拍摄时间 / 注册号 / 添加时间排序。
@@ -63,6 +65,12 @@ HOST=0.0.0.0 npm start
 
 然后在手机浏览器打开 `http://<电脑局域网 IP>:4173`。跨设备使用前，请阅读下方的安全说明。
 
+### 拍摄分布
+
+![拍摄分布](docs/preview-stats-desktop.png)
+
+机场与机位图表基于全部档案统计，不受档案库搜索和筛选影响。分类超过 7 项时，其余项会合并为「其他」。
+
 ## 部署到 GitHub Pages：随时随地打开（仅静态预览）
 
 GitHub Pages 只能托管静态网页，不能运行 `server.mjs`。所以：
@@ -77,7 +85,7 @@ GitHub Pages 只能托管静态网页，不能运行 `server.mjs`。所以：
 
 1. 注册 / 登录 GitHub，安装 [GitHub Desktop](https://desktop.github.com/)。
 2. 在 GitHub Desktop 里选择 **File → Add local repository**，选择本目录 `aerolog`。如果提示不是 Git 仓库，按提示创建仓库。
-3. 填写提交信息（例如 `AEROLOG 1.1`），点击 **Commit to main**。
+3. 填写提交信息（例如 `AEROLOG 1.3`），点击 **Commit to main**。
 4. 点击 **Publish repository**，建议勾选 **Public**（GitHub Pages 免费版需要公开仓库），然后发布。
 5. 打开该仓库的 **Settings → Pages**，在 **Build and deployment → Source** 选择 **GitHub Actions**。仓库里的工作流会自动构建，约 1–2 分钟后上线。
 6. 访问 `https://你的用户名.github.io/仓库名/`。例如仓库名是 `aerolog`，地址就是 `https://你的用户名.github.io/aerolog/`。
@@ -90,7 +98,7 @@ GitHub Pages 只能托管静态网页，不能运行 `server.mjs`。所以：
 cd aerolog
 git init
 git add .
-git commit -m "AEROLOG 1.1"
+git commit -m "AEROLOG 1.3"
 git branch -M main
 git remote add origin https://github.com/你的用户名/aerolog.git
 git push -u origin main
@@ -125,7 +133,7 @@ git push -u origin main
 - 云端 → 本机：把云端档案复制到本机，云端照片会转成内嵌数据，离线也能查看。
 - 导出备份会打包完整的 JSON；云端模式下会把上传的照片嵌入备份文件。
 
-> 示例记录都带有「示例」标记，可在「存储与数据」或档案库顶部一键移除。示例照片来自 Pexels，详见 [CREDITS.md](CREDITS.md)。示例中的注册号与航司仅用于演示字段，不一定对应照片中的真实飞机。
+> 示例记录都带有「示例」标记，可在「存储与数据」或档案库顶部一键移除。示例照片为本人的实拍照片，详见 [CREDITS.md](CREDITS.md)。
 
 ## 数据与备份
 
@@ -188,4 +196,4 @@ aerolog/
 
 ## 许可
 
-代码可自由用于个人项目。示例照片遵循 Pexels License，摄影师与原始链接见 [CREDITS.md](CREDITS.md)。
+代码可自由用于个人项目。示例照片为本人的实拍照片，请勿将照片本身作为素材再分发。

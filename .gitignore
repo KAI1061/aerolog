@@ -1,0 +1,6 @@
+node_modules/
+data/entries.json
+data/uploads/
+aerolog-backup-*.json
+.env
+.DS_Store

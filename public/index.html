@@ -43,6 +43,7 @@
       <symbol id="i-plane" viewBox="0 0 24 24"><path d="m10 13-7 2v2l7-1 1 5 2 1 1-6 5-1c1.5-.3 2.5-1.2 2.5-2.2 0-.9-.8-1.6-2.2-1.6l-5.3.3-.7-6.5-2-1-1.8 7.2-4.2 1.3" /></symbol>
       <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3" /><path d="M4.5 5.5v13c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-13M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3" /></symbol>
       <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3c.7 5.2 3.8 8.3 9 9-5.2.7-8.3 3.8-9 9-.7-5.2-3.8-8.3-9-9 5.2-.7 8.3-3.8 9-9Z" /></symbol>
+      <symbol id="i-chart" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9h-9z" /><path d="M14 2.5a8 8 0 0 1 7.5 7.5H14z" /></symbol>
     </svg>
 
     <header class="site-header">
@@ -58,14 +59,15 @@
         </a>
 
         <nav class="main-nav" aria-label="主导航">
-          <a class="nav-link is-active" href="#archive">档案库 <span class="nav-count" id="navCount">00</span></a>
-          <button class="nav-link" type="button" data-open-data>存储与数据</button>
+          <button class="nav-link is-active" type="button" data-view="archive">档案库 <span class="nav-count" id="navCount">00</span></button>
+          <button class="nav-link" type="button" data-view="stats">统计</button>
         </nav>
 
         <div class="header-actions">
-          <button class="storage-pill" id="storagePill" type="button" data-open-data>
+          <button class="storage-pill" id="storagePill" type="button" data-open-data title="存储与数据">
             <span class="status-dot" id="storageDot"></span>
             <span id="storagePillText">本地存储</span>
+            <svg class="icon storage-data-icon"><use href="#i-database" /></svg>
           </button>
           <button class="btn btn-primary header-add" type="button" data-add>
             <svg class="icon"><use href="#i-plus" /></svg>
@@ -76,13 +78,13 @@
     </header>
 
     <main>
+      <div class="page-view" id="archiveView">
       <section class="hero" aria-labelledby="heroTitle">
         <div class="hero-copy">
           <div class="eyebrow reveal">
             <span class="eyebrow-dot"></span>
             PLANE SPOTTING ARCHIVE
             <span class="eyebrow-line"></span>
-            <span id="heroYear">2026</span>
           </div>
           <h1 class="reveal reveal-1" id="heroTitle">把天空的剪影<br /><span>收进档案。</span></h1>
           <p class="hero-lede reveal reveal-2">
@@ -223,6 +225,75 @@
           </div>
         </div>
       </section>
+      </div>
+
+      <section class="stats-view" id="statsView" hidden aria-labelledby="statsTitle">
+        <header class="stats-head">
+          <p class="eyebrow"><span class="eyebrow-dot"></span> FLIGHT DATA</p>
+          <div class="stats-heading">
+            <h1 id="statsTitle">拍摄分布</h1>
+            <p>所有已保存架次的机场与机位占比，看看你最常守在哪一片天空。</p>
+          </div>
+        </header>
+
+        <div class="stats-summary" aria-label="拍摄统计概览">
+          <div class="summary-card">
+            <span>总架次</span>
+            <strong id="statsTotal">00</strong>
+            <small>ALL SIGHTINGS</small>
+          </div>
+          <div class="summary-card">
+            <span>机场</span>
+            <strong id="statsAirportCount">00</strong>
+            <small>AIRPORTS</small>
+          </div>
+          <div class="summary-card">
+            <span>机位</span>
+            <strong id="statsSpotCount">00</strong>
+            <small>SPOTS</small>
+          </div>
+          <div class="summary-card">
+            <span>航司</span>
+            <strong id="statsAirlineCount">00</strong>
+            <small>AIRLINES</small>
+          </div>
+        </div>
+
+        <div class="charts-grid">
+          <article class="chart-card" aria-labelledby="airportChartTitle">
+            <header class="chart-head">
+              <div>
+                <p class="chart-kicker">AIRPORTS</p>
+                <h2 id="airportChartTitle">机场占比</h2>
+              </div>
+              <span class="chart-meta" id="airportChartMeta">0 个机场</span>
+            </header>
+            <div class="chart-content">
+              <div class="donut-wrap" id="airportDonut"></div>
+              <ol class="chart-legend" id="airportLegend"></ol>
+            </div>
+          </article>
+
+          <article class="chart-card" aria-labelledby="spotChartTitle">
+            <header class="chart-head">
+              <div>
+                <p class="chart-kicker">SPOTTING SPOTS</p>
+                <h2 id="spotChartTitle">机位占比</h2>
+              </div>
+              <span class="chart-meta" id="spotChartMeta">0 个机位</span>
+            </header>
+            <div class="chart-content">
+              <div class="donut-wrap" id="spotDonut"></div>
+              <ol class="chart-legend" id="spotLegend"></ol>
+            </div>
+          </article>
+        </div>
+
+        <p class="stats-note">
+          <svg class="icon"><use href="#i-chart" /></svg>
+          统计基于全部已保存档案，不受档案库的搜索和筛选影响。
+        </p>
+      </section>
 
       <footer class="site-footer">
         <div class="footer-brand">
@@ -234,24 +305,22 @@
         <p>为每一次抬头，留下证据。</p>
         <div class="footer-right">
           <span id="footerStorage">LOCAL ARCHIVE</span>
-          <span class="footer-sep">/</span>
-          <span>EST. 2026</span>
         </div>
       </footer>
     </main>
 
     <nav class="mobile-dock" aria-label="移动端导航">
-      <a class="dock-item is-active" href="#archive">
+      <button class="dock-item is-active" type="button" data-view="archive">
         <svg class="icon"><use href="#i-database" /></svg>
         <span>档案</span>
-      </a>
+      </button>
       <button class="dock-add" type="button" data-add aria-label="记录新飞机">
-        <svg class="icon"><use href="#i-plus" /></svg>
+        <span class="dock-add-icon"><svg class="icon"><use href="#i-plus" /></svg></span>
         <span>记录</span>
       </button>
-      <button class="dock-item" type="button" data-open-data>
-        <svg class="icon"><use href="#i-cloud" /></svg>
-        <span>数据</span>
+      <button class="dock-item" type="button" data-view="stats">
+        <svg class="icon"><use href="#i-chart" /></svg>
+        <span>统计</span>
       </button>
     </nav>
 
@@ -313,23 +382,34 @@
                   <input class="input" id="aircraftType" name="aircraftType" type="text" placeholder="Airbus A350-900" list="aircraftTypeList" maxlength="120" />
                 </label>
 
-                <label class="field">
-                  <span class="field-label">航司代码 <em>IATA</em></span>
+                <div class="field" id="airlineField">
+                  <label class="field-label" for="airlineCode">航司代码 <em>IATA</em></label>
                   <input
                     class="input input-code"
                     id="airlineCode"
                     name="airlineCode"
                     type="text"
                     placeholder="MU / CA / CZ"
-                    list="airlineCodeList"
                     autocomplete="off"
                     autocapitalize="characters"
                     aria-describedby="airlineNameHint"
+                    aria-autocomplete="list"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-controls="airlineSuggestList"
                     spellcheck="false"
                     maxlength="8"
                   />
                   <span class="field-hint" id="airlineNameHint">输入 IATA 代码，例如 MU</span>
-                </label>
+                  <div class="airline-suggest" id="airlineSuggest" hidden>
+                    <div
+                      class="airline-suggest-list"
+                      id="airlineSuggestList"
+                      role="listbox"
+                      aria-label="航司代码建议"
+                    ></div>
+                  </div>
+                </div>
 
                 <label class="field">
                   <span class="field-label">拍摄时间 <em>必填</em></span>
@@ -386,7 +466,6 @@
               </div>
 
               <datalist id="aircraftTypeList"></datalist>
-              <datalist id="airlineCodeList"></datalist>
               <datalist id="liveryNameList"></datalist>
               <datalist id="airportList"></datalist>
               <datalist id="spotList"></datalist>
