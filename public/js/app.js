@@ -1819,7 +1819,7 @@ function syncBatchFields() {
         : state.batch.processing
           ? "照片读取中，请稍候"
           : value
-            ? "所有照片一致，可统一修改"
+            ? `已统一填写，将写入 ${state.batch.items.length} 张照片`
             : "所有照片均为空，可统一填写";
       hint.classList.toggle("is-locked", !consistent);
     }
@@ -3382,6 +3382,7 @@ function bindEvents() {
     input.addEventListener("input", () => {
       if (input.disabled) return;
       for (const item of state.batch.items) item.fields[field] = input.value;
+      syncBatchFields();
       markFormDirty();
     });
   }

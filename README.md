@@ -112,7 +112,7 @@ GitHub Pages 只能托管静态网页，不能运行 `server.mjs`。所以：
 
 1. 注册 / 登录 GitHub，安装 [GitHub Desktop](https://desktop.github.com/)。
 2. 在 GitHub Desktop 里选择 **File → Add local repository**，选择本目录 `aerolog`。如果提示不是 Git 仓库，按提示创建仓库。
-3. 填写提交信息（例如 `AEROLOG 1.4`），点击 **Commit to main**。
+3. 填写提交信息（例如 `AEROLOG 1.4.1`），点击 **Commit to main**。
 4. 点击 **Publish repository**，建议勾选 **Public**（GitHub Pages 免费版需要公开仓库），然后发布。
 5. 打开该仓库的 **Settings → Pages**，在 **Build and deployment → Source** 选择 **GitHub Actions**。仓库里的工作流会自动构建，约 1–2 分钟后上线。
 6. 访问 `https://你的用户名.github.io/仓库名/`。例如仓库名是 `aerolog`，地址就是 `https://你的用户名.github.io/aerolog/`。
@@ -125,7 +125,7 @@ GitHub Pages 只能托管静态网页，不能运行 `server.mjs`。所以：
 cd aerolog
 git init
 git add .
-git commit -m "AEROLOG 1.4"
+git commit -m "AEROLOG 1.4.1"
 git branch -M main
 git remote add origin https://github.com/你的用户名/aerolog.git
 git push -u origin main

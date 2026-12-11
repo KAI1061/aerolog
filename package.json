@@ -1,6 +1,6 @@
 {
   "name": "aerolog",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "type": "module",
   "description": "AEROLOG 航迹 · a local-first plane spotting archive with EXIF-assisted batch import and an optional self-hosted cloud vault.",
