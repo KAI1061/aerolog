@@ -13,6 +13,8 @@
 ## 功能
 
 - **添加与编辑档案**：照片、注册号、机型、航司代码、拍摄时间、机场、机位、设备、镜头、彩绘与备注。
+- **EXIF 自动填写**：选择照片后读取拍摄时间、设备、镜头等 EXIF 信息，自动填入空字段；EXIF 自带时区时优先使用，否则按用户选择的时区录入，默认北京时间 UTC+8。信息不完整时会提示。
+- **批量导入**：一次最多 20 张；首屏总览缩略图，可删除、可统一填写一致的机场 / 机位 / 设备，再逐张补充注册号等信息并一起保存。
 - **航司代码输入**：使用 `MU`、`CA`、`CZ` 等 IATA 代码，内置常用航司表；输入后弹出紧凑的候选面板，按代码前缀筛选，选中后自动补全航司名称。手机端不再调用系统全屏选择器。
 - **彩绘档案**：可标记是否为彩绘，选择「是」后填写彩绘名称；档案卡显示彩绘标签，详情显示彩绘名称。
 - **统计**：底部导航新增「统计」区域，用环形扇形图展示所有档案的机场占比、机位占比，并给出总架次、机场数、机位数、航司数。
@@ -65,6 +67,29 @@ HOST=0.0.0.0 npm start
 
 然后在手机浏览器打开 `http://<电脑局域网 IP>:4173`。跨设备使用前，请阅读下方的安全说明。
 
+### EXIF 与批量导入
+
+选择单张照片时，AEROLOG 会在浏览器本地读取 EXIF，并自动填入拍摄时间、相机 / 手机、镜头等空字段。若 EXIF 里带有 `OffsetTimeOriginal` 或 `OffsetTime`，时区以照片记录为准；没有时区时，使用照片区下方的「EXIF 时区」选择，默认北京时间 `UTC+8`。EXIF 被微信、社交软件或截图剥离时，会弹出提示，仍可手动填写。
+
+编辑面板照片区下方新增一行：左侧「批量导入」，右侧「EXIF 时区」。批量导入规则：
+
+- 一次最多 20 张；超出时会提示并只取前 20 张。
+- 导入后先进入「全局预览」：每张缩略图右上角可单独移除，也可以统一填写机场、机位、设备。只有所有照片该字段完全一致时才可统一修改；不一致的字段会锁定，需要到单张页面分别填写。
+- 用照片下方的 `‹ 01 / 20 ›` 选择栏进入每张照片的详情页；每张照片各自读取并填入 EXIF，注册号等信息逐张补齐。
+- 点「保存全部」时逐张校验注册号与拍摄时间；缺项的记录会自动跳到对应照片。本地模式和云端模式都支持批量保存。
+
+> EXIF 解析只读取拍摄时间、设备、镜头等字段，不读取 GPS；全部在浏览器内完成，不发送到第三方。社交软件转发或截图通常会删除 EXIF，此时自动填写会失效，这是照片文件本身的限制。
+
+| EXIF 自动填写 | 批量导入总览 |
+| --- | --- |
+| ![EXIF 自动填写](docs/preview-exif-desktop.png) | ![批量导入总览](docs/preview-batch-desktop.png) |
+
+| 手机端批量入口 | 手机端 EXIF | 手机端批量总览 |
+| --- | --- | --- |
+| ![手机端批量入口](docs/preview-batch-launch-mobile.png) | ![手机端 EXIF](docs/preview-exif-mobile.png) | ![手机端批量总览](docs/preview-batch-mobile.png) |
+
+![批量逐张编辑](docs/preview-batch-item-desktop.png)
+
 ### 拍摄分布
 
 ![拍摄分布](docs/preview-stats-desktop.png)
@@ -72,6 +97,8 @@ HOST=0.0.0.0 npm start
 机场与机位图表基于全部档案统计，不受档案库搜索和筛选影响。分类超过 7 项时，其余项会合并为「其他」。
 
 ## 部署到 GitHub Pages：随时随地打开（仅静态预览）
+
+> 当前版本已发布到 [KAI1061/aerolog](https://github.com/KAI1061/aerolog)，线上地址为 <https://kai1061.github.io/aerolog/>。该仓库已存在 Git 历史，更新时不要重新 `git init`，直接提交并推送即可；下面的「第一次发布」步骤仅用于全新仓库。
 
 GitHub Pages 只能托管静态网页，不能运行 `server.mjs`。所以：
 
@@ -85,7 +112,7 @@ GitHub Pages 只能托管静态网页，不能运行 `server.mjs`。所以：
 
 1. 注册 / 登录 GitHub，安装 [GitHub Desktop](https://desktop.github.com/)。
 2. 在 GitHub Desktop 里选择 **File → Add local repository**，选择本目录 `aerolog`。如果提示不是 Git 仓库，按提示创建仓库。
-3. 填写提交信息（例如 `AEROLOG 1.3`），点击 **Commit to main**。
+3. 填写提交信息（例如 `AEROLOG 1.4`），点击 **Commit to main**。
 4. 点击 **Publish repository**，建议勾选 **Public**（GitHub Pages 免费版需要公开仓库），然后发布。
 5. 打开该仓库的 **Settings → Pages**，在 **Build and deployment → Source** 选择 **GitHub Actions**。仓库里的工作流会自动构建，约 1–2 分钟后上线。
 6. 访问 `https://你的用户名.github.io/仓库名/`。例如仓库名是 `aerolog`，地址就是 `https://你的用户名.github.io/aerolog/`。
@@ -98,7 +125,7 @@ GitHub Pages 只能托管静态网页，不能运行 `server.mjs`。所以：
 cd aerolog
 git init
 git add .
-git commit -m "AEROLOG 1.3"
+git commit -m "AEROLOG 1.4"
 git branch -M main
 git remote add origin https://github.com/你的用户名/aerolog.git
 git push -u origin main
@@ -158,6 +185,7 @@ aerolog/
 │  ├─ js/app.js               # 界面、IndexedDB、云端同步
 │  ├─ js/airlines.js          # 常用航司代码表
 │  ├─ js/samples.js           # 示例档案
+│  ├─ vendor/exifr.esm.mjs    # 本地打包的 EXIF 解析库
 │  └─ assets/samples/         # 示例照片
 ├─ docs/                      # README 预览图
 ├─ README.md

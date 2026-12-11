@@ -4,6 +4,7 @@ import {
   airlineCodeForName,
   airlineNameForCode,
 } from "./airlines.js";
+import { parse as parseExif } from "../vendor/exifr.esm.mjs";
 
 /* =========================================================
    AEROLOG · client
@@ -15,7 +16,39 @@ const PREFS = {
   mode: "aerolog.mode.v1",
   view: "aerolog.view.v1",
   sort: "aerolog.sort.v1",
+  timezone: "aerolog.exifTimezone.v1",
 };
+
+const MAX_BATCH = 20;
+const DEFAULT_TIMEZONE = "Asia/Shanghai";
+const EXIF_ZONES = {
+  "Asia/Shanghai": "北京时间",
+  "Asia/Tokyo": "东京",
+  "Asia/Seoul": "首尔",
+  "Asia/Singapore": "新加坡",
+  "Asia/Bangkok": "曼谷",
+  "Asia/Dubai": "迪拜",
+  UTC: "UTC",
+  "Europe/London": "伦敦",
+  "Europe/Paris": "巴黎",
+  "America/New_York": "纽约",
+  "America/Los_Angeles": "洛杉矶",
+  "Australia/Sydney": "悉尼",
+  "Pacific/Auckland": "奥克兰",
+};
+const EXIF_PICK = [
+  "Make",
+  "Model",
+  "LensModel",
+  "LensInfo",
+  "DateTimeOriginal",
+  "CreateDate",
+  "DateTimeDigitized",
+  "OffsetTimeOriginal",
+  "OffsetTime",
+  "FocalLength",
+  "FocalLengthIn35mmFormat",
+];
 
 const DB_NAME = "aerolog-vault";
 const DB_VERSION = 1;
@@ -51,6 +84,20 @@ const state = {
   pendingPhoto: "",
   formSpecialLivery: false,
   formDirty: false,
+  formShotOffset: "",
+  formShotTimezone: DEFAULT_TIMEZONE,
+  formOffsetSource: "",
+  shotAtTouched: false,
+  lastExif: null,
+  batch: {
+    active: false,
+    items: [],
+    index: -1,
+    processing: false,
+    timezone: DEFAULT_TIMEZONE,
+    progress: 0,
+    warnings: null,
+  },
   photoProcessing: false,
   saving: false,
   busy: false,
@@ -134,6 +181,171 @@ function localDatetimeValue(date = new Date()) {
   )}:${pad(date.getMinutes())}`;
 }
 
+function formatOffset(minutes) {
+  const sign = minutes >= 0 ? "+" : "-";
+  const absolute = Math.abs(minutes);
+  return `${sign}${pad(Math.floor(absolute / 60))}:${pad(absolute % 60)}`;
+}
+
+function normalizeOffset(value) {
+  if (typeof value !== "string") return "";
+  const text = value.trim().toUpperCase();
+  if (text === "Z") return "+00:00";
+  const match = /^([+-])(\d{2}):?(\d{2})$/.exec(text);
+  if (!match) return "";
+  return `${match[1]}${match[2]}:${match[3]}`;
+}
+
+function zoneOffsetForWallTime(wallTime, timeZone) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(wallTime || "");
+  if (!match) return "";
+  const [, year, month, day, hour, minute] = match.map(Number);
+  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0);
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: timeZone || "UTC",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const offsetAt = (timestamp) => {
+    const parts = formatter.formatToParts(new Date(timestamp));
+    const get = (type) => Number(parts.find((part) => part.type === type)?.value || 0);
+    const zoneHour = get("hour") === 24 ? 0 : get("hour");
+    const asUtc = Date.UTC(
+      get("year"),
+      get("month") - 1,
+      get("day"),
+      zoneHour,
+      get("minute"),
+      get("second"),
+    );
+    return Math.round((asUtc - timestamp) / 60_000);
+  };
+  try {
+    const first = offsetAt(utcGuess);
+    return formatOffset(offsetAt(utcGuess - first * 60_000));
+  } catch {
+    return "";
+  }
+}
+
+function timezoneLabel(timeZone) {
+  return EXIF_ZONES[timeZone] || timeZone || "UTC";
+}
+
+function parseExifDate(value) {
+  if (!value) return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const wall = localDatetimeValue(value);
+    return {
+      wall,
+      display: `${value.getFullYear()}.${pad(value.getMonth() + 1)}.${pad(
+        value.getDate(),
+      )} · ${pad(value.getHours())}:${pad(value.getMinutes())}`,
+    };
+  }
+  const text = String(value).trim();
+  const match = /^(\d{4})[:\-](\d{2})[:\-](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(text);
+  if (!match) return null;
+  const [, year, month, day, hour, minute] = match;
+  return {
+    wall: `${year}-${month}-${day}T${hour}:${minute}`,
+    display: `${year}.${month}.${day} · ${hour}:${minute}`,
+  };
+}
+
+function exifText(value) {
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value)) return value.map(exifText).filter(Boolean).join(" ");
+  return String(value).replace(/\0/g, "").trim();
+}
+
+function formatDevice(makeValue, modelValue) {
+  const make = exifText(makeValue);
+  const model = exifText(modelValue);
+  if (!model) return make;
+  if (!make) return model;
+  const makeLower = make.toLowerCase();
+  const modelLower = model.toLowerCase();
+  if (modelLower.includes(makeLower.split(/\s+/)[0])) return model;
+  const phoneBrand = /^(apple|xiaomi|redmi|vivo|oppo|honor)$/i.test(make);
+  const phoneModel = /^(iphone|redmi|vivo|oppo|honor|pixel)/i.test(model);
+  if (phoneBrand && phoneModel) return model;
+  return `${make} ${model}`;
+}
+
+function formatLens(lensValue, focalValue, focal35Value) {
+  const lens = exifText(lensValue);
+  const focal = exifText(Array.isArray(focalValue) ? focalValue[0] : focalValue).replace(
+    /[^\d.]/g,
+    "",
+  );
+  const focal35 = exifText(
+    Array.isArray(focal35Value) ? focal35Value[0] : focal35Value,
+  ).replace(/[^\d.]/g, "");
+  if (lens) {
+    if (/mm/i.test(lens)) return lens;
+    if (focal) return `${lens} · ${focal}mm`;
+    return lens;
+  }
+  if (focal) return `${focal}mm`;
+  if (focal35) return `${focal35}mm`;
+  return "";
+}
+
+function normalizeExif(raw, timeZone) {
+  const date = parseExifDate(
+    raw?.DateTimeOriginal || raw?.CreateDate || raw?.DateTimeDigitized,
+  );
+  const exifOffset = date
+    ? normalizeOffset(raw?.OffsetTimeOriginal || raw?.OffsetTime)
+    : "";
+  const selectedZone = timeZone || DEFAULT_TIMEZONE;
+  const resolvedOffset =
+    exifOffset ||
+    zoneOffsetForWallTime(date?.wall || localDatetimeValue(), selectedZone) ||
+    "";
+  const device = formatDevice(raw?.Make, raw?.Model);
+  const lens = formatLens(raw?.LensModel || raw?.LensInfo, raw?.FocalLength, raw?.FocalLengthIn35mmFormat);
+  const missing = [];
+  if (!date) missing.push("拍摄时间");
+  if (!device) missing.push("拍摄设备");
+  if (!lens) missing.push("镜头信息");
+  const zoneText = exifOffset
+    ? `EXIF 时区 ${exifOffset}`
+    : `${timezoneLabel(selectedZone)} ${resolvedOffset || "UTC+8"}`;
+  return {
+    ok: Boolean(date || device || lens),
+    date,
+    offset: resolvedOffset,
+    offsetSource: exifOffset ? "exif" : "zone",
+    timezone: exifOffset ? "" : selectedZone,
+    device,
+    lens,
+    missing,
+    zoneText,
+    summary: [date?.display, device, lens].filter(Boolean).join(" · "),
+  };
+}
+
+async function readPhotoExif(file, timeZone) {
+  try {
+    const raw = await parseExif(file, {
+      pick: EXIF_PICK,
+      reviveValues: false,
+      translateKeys: true,
+      translateValues: false,
+    });
+    return normalizeExif(raw, timeZone);
+  } catch {
+    return normalizeExif(null, timeZone);
+  }
+}
+
 function safePhoto(value) {
   if (typeof value !== "string") return "";
   const photo = value.trim();
@@ -196,6 +408,8 @@ function sanitizeEntry(input) {
     airline: airline || airlineNameForCode(airlineCode),
     airlineCode,
     shotAt,
+    shotOffset: cleanText(input.shotOffset, 8),
+    shotTimezone: cleanText(input.shotTimezone, 60),
     airport: cleanText(input.airport, 120),
     spot: cleanText(input.spot, 160),
     device: cleanText(input.device, 120),
@@ -614,6 +828,7 @@ function cacheDom() {
   ui.liveryName = $("liveryName");
   ui.shotAt = $("shotAt");
   ui.shotAtError = $("shotAtError");
+  ui.shotAtHint = $("shotAtHint");
   ui.airport = $("airport");
   ui.spotField = $("spot");
   ui.device = $("device");
@@ -626,7 +841,31 @@ function cacheDom() {
   ui.photoLoading = $("photoLoading");
   ui.photoChange = $("photoChange");
   ui.photoFileInfo = $("photoFileInfo");
+  ui.photoTools = ui.photoFileInfo.closest(".photo-tools");
+  ui.photoTip = ui.photoDrop.closest(".photo-panel").querySelector(".photo-tip");
   ui.removePhoto = $("removePhoto");
+  ui.batchPhotoInput = $("batchPhotoInput");
+  ui.batchLaunch = $("batchLaunch");
+  ui.batchImportBtn = $("batchImportBtn");
+  ui.exifTimezone = $("exifTimezone");
+  ui.batchBar = $("batchBar");
+  ui.batchPrev = $("batchPrev");
+  ui.batchNext = $("batchNext");
+  ui.batchPosition = $("batchPosition");
+  ui.batchBarHint = $("batchBarHint");
+  ui.batchGlobal = $("batchGlobal");
+  ui.batchThumbs = $("batchThumbs");
+  ui.batchGlobalCount = $("batchGlobalCount");
+  ui.batchGlobalPanel = $("batchGlobalPanel");
+  ui.batchAirport = $("batchAirport");
+  ui.batchSpot = $("batchSpot");
+  ui.batchDevice = $("batchDevice");
+  ui.batchAirportHint = $("batchAirportHint");
+  ui.batchSpotHint = $("batchSpotHint");
+  ui.batchDeviceHint = $("batchDeviceHint");
+  ui.batchOverview = $("batchOverview");
+  ui.entryFormGrid = $("entryFormGrid");
+  ui.exifBanner = $("exifBanner");
   ui.saveEntryBtn = $("saveEntryBtn");
   ui.saveEntryText = $("saveEntryText");
   ui.formStorageText = $("formStorageText");
@@ -681,6 +920,10 @@ function cacheDom() {
   ui.confirmMessage = $("confirmMessage");
   ui.confirmCancel = $("confirmCancel");
   ui.confirmOk = $("confirmOk");
+  ui.noticeDialog = $("noticeDialog");
+  ui.noticeTitle = $("noticeTitle");
+  ui.noticeMessage = $("noticeMessage");
+  ui.noticeOk = $("noticeOk");
 
   ui.importFile = $("importFile");
   ui.toasts = $("toasts");
@@ -1257,6 +1500,19 @@ function resolveConfirm(value) {
   resolve(value);
 }
 
+function showNotice(title, message) {
+  ui.noticeTitle.textContent = title;
+  ui.noticeMessage.textContent = message;
+  if (!ui.noticeDialog.open) openDialog(ui.noticeDialog);
+  setTimeout(() => ui.noticeOk.focus(), 40);
+}
+
+function closeNotice() {
+  if (!ui.noticeDialog?.open) return;
+  ui.noticeDialog.close();
+  syncBodyLock();
+}
+
 /* ---------- Entry dialog ---------- */
 
 function clearFormErrors() {
@@ -1407,6 +1663,616 @@ function setLiveryChoice(enabled, { focus = false } = {}) {
   }
 }
 
+/* ---------- Batch import and EXIF ---------- */
+
+function blankBatchFields(exif, timeZone) {
+  const now = localDatetimeValue();
+  return {
+    registration: "",
+    aircraftType: "",
+    airlineCode: "",
+    shotAt: exif?.date?.wall || now,
+    shotOffset: exif?.offset || zoneOffsetForWallTime(now, timeZone),
+    shotTimezone: exif ? exif.timezone || "" : timeZone,
+    offsetSource: exif?.offsetSource || "zone",
+    airport: "",
+    spot: "",
+    device: exif?.device || "",
+    lens: exif?.lens || "",
+    notes: "",
+    specialLivery: false,
+    liveryName: "",
+  };
+}
+
+function itemPhotoInfo(item) {
+  if (!item.photo) return item.error ? "照片读取失败" : "未读取照片";
+  return `已压缩 · ${formatBytes(item.bytes)} · ${item.width}×${item.height}`;
+}
+
+function resetBatchMode() {
+  state.batch = {
+    active: false,
+    items: [],
+    index: -1,
+    processing: false,
+    timezone: ui.exifTimezone?.value || readPref(PREFS.timezone) || DEFAULT_TIMEZONE,
+    progress: 0,
+    warnings: null,
+  };
+  state.lastExif = null;
+  if (ui.batchPhotoInput) ui.batchPhotoInput.value = "";
+  if (ui.batchBar) ui.batchBar.hidden = true;
+  if (ui.batchGlobal) ui.batchGlobal.hidden = true;
+  if (ui.batchGlobalPanel) ui.batchGlobalPanel.hidden = true;
+  if (ui.entryFormGrid) ui.entryFormGrid.hidden = false;
+  if (ui.photoDrop) ui.photoDrop.hidden = false;
+  if (ui.batchLaunch) ui.batchLaunch.hidden = Boolean(state.editingId);
+  if (ui.exifBanner) ui.exifBanner.hidden = true;
+  if (ui.shotAtHint) ui.shotAtHint.hidden = true;
+  syncTimezoneControl();
+}
+
+function batchPositionText() {
+  const { items, index, processing, progress } = state.batch;
+  if (processing) return `处理中 ${pad(progress)} / ${pad(items.length)}`;
+  if (index < 0) return `全局 · ${pad(items.length)}`;
+  return `${pad(index + 1)} / ${pad(items.length)}`;
+}
+
+function updateBatchChrome() {
+  const batch = state.batch;
+  const active = batch.active;
+  const global = active && batch.index < 0;
+  syncTimezoneControl();
+  if (!active) {
+    ui.batchLaunch.hidden = Boolean(state.editingId);
+    ui.batchBar.hidden = true;
+    ui.photoDrop.hidden = false;
+    ui.batchGlobal.hidden = true;
+    ui.batchGlobalPanel.hidden = true;
+    ui.entryFormGrid.hidden = false;
+    ui.exifBanner.hidden = !state.lastExif;
+    ui.photoTools.hidden = false;
+    ui.photoTip.hidden = false;
+    ui.saveEntryText.textContent = state.editingId ? "保存修改" : "保存档案";
+    ui.saveEntryBtn.disabled = false;
+    return;
+  }
+
+  ui.batchLaunch.hidden = true;
+  ui.batchBar.hidden = false;
+  ui.photoDrop.hidden = global;
+  ui.batchGlobal.hidden = !global;
+  ui.batchGlobalPanel.hidden = !global;
+  ui.entryFormGrid.hidden = global;
+  ui.exifBanner.hidden = global || !batch.items[batch.index]?.exif;
+  ui.photoTools.hidden = global;
+  ui.photoTip.hidden = true;
+  ui.batchPosition.textContent = batchPositionText();
+  ui.batchBarHint.textContent = batch.processing
+    ? "读取 EXIF · 压缩照片"
+    : global
+      ? "全部照片"
+      : "编辑单张";
+  ui.batchPrev.disabled = batch.processing || batch.index < 0 || !batch.items.length;
+  ui.batchNext.disabled =
+    batch.processing || !batch.items.length || batch.index >= batch.items.length - 1;
+  ui.entryDialogTitle.textContent = "批量导入";
+  ui.entryEyebrow.innerHTML = global
+    ? '<span class="eyebrow-dot"></span> BATCH IMPORT'
+    : `<span class="eyebrow-dot"></span> BATCH · ${pad(batch.index + 1)} / ${pad(
+        batch.items.length,
+      )}`;
+  ui.saveEntryText.textContent = batch.processing
+    ? "处理中…"
+    : `保存全部 · ${pad(batch.items.length)}`;
+  ui.saveEntryBtn.disabled = batch.processing || !batch.items.length || state.saving;
+}
+
+function renderBatchGlobalThumbs() {
+  const items = state.batch.items;
+  ui.batchGlobalCount.textContent = `${pad(items.length)} 张`;
+  ui.batchThumbs.innerHTML = items
+    .map((item, index) => {
+      const photo = item.photo
+        ? `<img src="${escapeAttr(item.photo)}" alt="" />`
+        : `<span class="batch-thumb-empty"><svg class="icon"><use href="#i-${
+            item.error ? "alert" : "image"
+          }" /></svg></span>`;
+      return `<div class="batch-thumb-wrap${state.batch.index === index ? " is-current" : ""}">
+        <button class="batch-thumb" type="button" data-batch-open="${index}" aria-label="编辑第 ${index + 1} 张照片">
+          ${photo}
+          <span class="batch-thumb-no">${pad(index + 1)}</span>
+          ${item.error ? '<span class="batch-thumb-error">读取失败</span>' : ""}
+        </button>
+        <button class="batch-thumb-delete" type="button" data-batch-remove="${index}" aria-label="移除第 ${index + 1} 张照片">
+          <svg class="icon"><use href="#i-close" /></svg>
+        </button>
+      </div>`;
+    })
+    .join("");
+}
+
+function commonBatchValue(field) {
+  const values = state.batch.items.map((item) => (item.fields[field] || "").trim());
+  if (!values.length) return { value: "", consistent: true };
+  const first = values[0];
+  return { value: first, consistent: values.every((value) => value === first) };
+}
+
+function syncBatchFields() {
+  const fields = [
+    ["airport", ui.batchAirport, ui.batchAirportHint, "统一填写机场"],
+    ["spot", ui.batchSpot, ui.batchSpotHint, "统一填写机位"],
+    ["device", ui.batchDevice, ui.batchDeviceHint, "统一填写设备"],
+  ];
+  for (const [key, input, hint, placeholder] of fields) {
+    const { value, consistent } = commonBatchValue(key);
+    const locked = !consistent || state.batch.processing;
+    input.disabled = locked;
+    input.placeholder = consistent ? placeholder : "多张照片内容不同";
+    if (document.activeElement !== input) input.value = consistent ? value : "";
+    if (hint) {
+      hint.textContent = !consistent
+        ? "多张照片内容不同，需逐张修改"
+        : state.batch.processing
+          ? "照片读取中，请稍候"
+          : value
+            ? "所有照片一致，可统一修改"
+            : "所有照片均为空，可统一填写";
+      hint.classList.toggle("is-locked", !consistent);
+    }
+  }
+}
+
+function renderBatchOverview() {
+  const items = state.batch.items;
+  const withoutTime = items.filter((item) => !item.exif?.date).length;
+  const withoutDevice = items.filter((item) => !item.exif?.device).length;
+  const bytes = items.reduce((sum, item) => sum + (item.bytes || 0), 0);
+  const progress = state.batch.processing
+    ? `<p class="batch-progress"><span class="spinner"></span> 正在读取第 ${Math.min(
+        state.batch.progress + 1,
+        items.length,
+      )} / ${items.length} 张…</p>`
+    : "";
+  ui.batchOverview.innerHTML = `<div class="batch-overview-grid">
+    <div><span>照片</span><strong>${pad(items.length)}</strong></div>
+    <div><span>缺时间</span><strong${withoutTime ? ' class="is-warn"' : ""}>${pad(
+      withoutTime,
+    )}</strong></div>
+    <div><span>缺设备</span><strong${withoutDevice ? ' class="is-warn"' : ""}>${pad(
+      withoutDevice,
+    )}</strong></div>
+    <div><span>体积</span><strong>${formatBytes(bytes)}</strong></div>
+  </div>${progress}<p class="batch-overview-note">拍摄时间未读取到的照片会先使用导入时间；逐张页面可继续补充注册号、机型等信息。</p>`;
+}
+
+function renderBatchGlobalView() {
+  updateBatchChrome();
+  renderBatchGlobalThumbs();
+  syncBatchFields();
+  renderBatchOverview();
+  ui.formScroll.scrollTop = 0;
+}
+
+function renderExifBanner(exif) {
+  if (!exif) {
+    ui.exifBanner.hidden = true;
+    ui.shotAtHint.hidden = true;
+    return;
+  }
+  const missingCore = exif.missing.filter(
+    (field) => field === "拍摄时间" || field === "拍摄设备",
+  );
+  ui.exifBanner.hidden = false;
+  ui.exifBanner.classList.toggle("is-warning", missingCore.length > 0 || !exif.ok);
+  const title = exif.ok
+    ? missingCore.length
+      ? "EXIF 信息不完整"
+      : "EXIF 已读取"
+    : "未读取到 EXIF";
+  const detail = exif.ok
+    ? [exif.summary, exif.zoneText].filter(Boolean).join(" · ")
+    : "这张照片没有可读取的 EXIF，可能是截图或经过社交软件压缩。";
+  const missing = exif.missing.length
+    ? `<span class="exif-banner-missing">缺少：${escapeHtml(exif.missing.join("、"))}</span>`
+    : "";
+  ui.exifBanner.innerHTML = `<svg class="icon"><use href="#i-${
+    missingCore.length || !exif.ok ? "alert" : "camera"
+  }" /></svg><div><strong>${title}</strong><span>${escapeHtml(
+    detail,
+  )}</span>${missing}</div>`;
+  if (exif.date) {
+    ui.shotAtHint.hidden = false;
+    ui.shotAtHint.textContent = `${exif.zoneText} · 已自动填入`;
+  } else {
+    ui.shotAtHint.hidden = true;
+  }
+}
+
+function syncTimezoneControl() {
+  if (!ui.exifTimezone) return;
+  const locked =
+    !state.batch.active &&
+    state.formOffsetSource === "exif" &&
+    Boolean(state.formShotOffset);
+  ui.exifTimezone.disabled = locked;
+  ui.exifTimezone.title = locked
+    ? "照片 EXIF 已包含时区，时间以照片记录为准"
+    : "没有 EXIF 时区时使用的时区";
+}
+
+function applyFieldsToForm(fields) {
+  ui.registration.value = fields.registration || "";
+  ui.aircraftType.value = fields.aircraftType || "";
+  ui.airlineCode.value = (fields.airlineCode || "").toUpperCase();
+  ui.shotAt.value = fields.shotAt || localDatetimeValue();
+  ui.airport.value = fields.airport || "";
+  ui.spotField.value = fields.spot || "";
+  ui.device.value = fields.device || "";
+  ui.lens.value = fields.lens || "";
+  ui.notes.value = fields.notes || "";
+  ui.liveryName.value = fields.liveryName || "";
+  state.formShotOffset = fields.shotOffset || "";
+  state.formShotTimezone = fields.shotTimezone || "";
+  state.formOffsetSource = fields.offsetSource || "";
+  setLiveryChoice(Boolean(fields.specialLivery));
+  updateAirlineHint();
+  syncTimezoneControl();
+}
+
+function readFormFields() {
+  if (
+    state.formOffsetSource === "zone" &&
+    state.formShotTimezone &&
+    ui.shotAt.value
+  ) {
+    state.formShotOffset =
+      zoneOffsetForWallTime(ui.shotAt.value, state.formShotTimezone) ||
+      state.formShotOffset;
+  }
+  return {
+    registration: ui.registration.value.trim().toUpperCase(),
+    aircraftType: ui.aircraftType.value.trim(),
+    airlineCode: ui.airlineCode.value.trim().toUpperCase().replace(/\s+/g, ""),
+    shotAt: ui.shotAt.value.trim(),
+    shotOffset: state.formShotOffset,
+    shotTimezone: state.formShotTimezone,
+    offsetSource: state.formOffsetSource,
+    airport: ui.airport.value.trim(),
+    spot: ui.spotField.value.trim(),
+    device: ui.device.value.trim(),
+    lens: ui.lens.value.trim(),
+    notes: ui.notes.value.trim(),
+    specialLivery: Boolean(state.formSpecialLivery),
+    liveryName: state.formSpecialLivery ? ui.liveryName.value.trim() : "",
+  };
+}
+
+function captureCurrentBatchItem() {
+  if (!state.batch.active || state.batch.index < 0) return;
+  const item = state.batch.items[state.batch.index];
+  if (!item) return;
+  item.fields = readFormFields();
+  item.photo = state.pendingPhoto;
+  item.photoInfo = ui.photoFileInfo.textContent;
+}
+
+function renderBatchItemView() {
+  const item = state.batch.items[state.batch.index];
+  if (!item) {
+    renderBatchGlobalView();
+    return;
+  }
+  updateBatchChrome();
+  ui.photoDrop.hidden = false;
+  ui.batchGlobal.hidden = true;
+  ui.batchGlobalPanel.hidden = true;
+  ui.entryFormGrid.hidden = false;
+  applyFieldsToForm(item.fields);
+  state.pendingPhoto = item.photo;
+  renderPhotoState(itemPhotoInfo(item));
+  ui.removePhoto.hidden = true;
+  ui.photoChange.hidden = true;
+  ui.photoDrop.setAttribute("aria-label", `第 ${state.batch.index + 1} 张照片，批量导入中不可替换`);
+  renderExifBanner(item.exif);
+  hideAirlineSuggestions();
+  clearFormErrors();
+  ui.formScroll.scrollTop = 0;
+}
+
+function goToBatchItem(index) {
+  if (!state.batch.active || state.batch.processing) return;
+  if (state.batch.index >= 0) captureCurrentBatchItem();
+  if (index < 0) {
+    state.batch.index = -1;
+    renderBatchGlobalView();
+    return;
+  }
+  state.batch.index = Math.max(0, Math.min(index, state.batch.items.length - 1));
+  renderBatchItemView();
+}
+
+function navigateBatch(delta) {
+  if (!state.batch.active || state.batch.processing) return;
+  if (state.batch.index < 0 && delta > 0) {
+    goToBatchItem(0);
+    return;
+  }
+  goToBatchItem(state.batch.index + delta);
+}
+
+function removeBatchItem(index) {
+  if (!state.batch.active || state.batch.processing) return;
+  state.batch.items.splice(index, 1);
+  if (state.batch.index >= state.batch.items.length) {
+    state.batch.index = Math.max(-1, state.batch.items.length - 1);
+  }
+  if (!state.batch.items.length) {
+    resetBatchMode();
+    ui.entryForm.reset();
+    ui.shotAt.value = localDatetimeValue();
+    state.pendingPhoto = "";
+    renderPhotoState();
+    showToast("批量队列已清空", "info");
+    return;
+  }
+  markFormDirty();
+  renderBatchGlobalView();
+}
+
+async function processBatchItems() {
+  const timeZone = state.batch.timezone;
+  state.batch.processing = true;
+  state.batch.progress = 0;
+  renderBatchGlobalView();
+  for (let index = 0; index < state.batch.items.length; index += 1) {
+    const item = state.batch.items[index];
+    let exif = normalizeExif(null, timeZone);
+    try {
+      exif = await readPhotoExif(item.file, timeZone);
+      item.exif = exif;
+      item.fields = blankBatchFields(exif, timeZone);
+      const result = await compressImage(item.file);
+      item.photo = result.dataUrl;
+      item.bytes = result.approxBytes;
+      item.width = result.width;
+      item.height = result.height;
+    } catch (error) {
+      item.error = error.message || "照片读取失败";
+      item.exif = exif;
+      item.fields = item.fields || blankBatchFields(exif, timeZone);
+      showToast(`${item.fileName}：${item.error}`, "error");
+    }
+    state.batch.progress = index + 1;
+    renderBatchGlobalView();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+  state.batch.processing = false;
+  renderBatchGlobalView();
+  ui.saveEntryBtn.disabled = false;
+  showBatchExifSummary();
+}
+
+function showBatchExifSummary() {
+  const items = state.batch.items;
+  const noExif = items.filter((item) => !item.exif?.ok).length;
+  const noTime = items.filter((item) => !item.exif?.date).length;
+  const noDevice = items.filter((item) => !item.exif?.device).length;
+  if (!noExif && !noTime && !noDevice) return;
+  const parts = [];
+  if (noExif) parts.push(`${noExif} 张没有可读取的 EXIF 信息`);
+  if (noTime) parts.push(`${noTime} 张缺少拍摄时间，已先使用导入时间`);
+  if (noDevice) parts.push(`${noDevice} 张缺少拍摄设备`);
+  showNotice(
+    "批量照片的 EXIF 提示",
+    `共 ${items.length} 张照片。${parts.join("；")}。缺失字段可以在逐张页面手动补充，或直接使用当前内容保存。`,
+  );
+}
+
+function showSingleExifNotice(exif) {
+  if (!exif || (exif.ok && !exif.missing.some((field) => field !== "镜头信息"))) return;
+  if (!exif.ok) {
+    showNotice(
+      "这张照片没有 EXIF",
+      "可能是截图，或经过微信等社交软件压缩。拍摄时间已保留为当前时间，设备和镜头可以手动填写。",
+    );
+    return;
+  }
+  showNotice(
+    "照片的 EXIF 不完整",
+    `未读取到：${exif.missing.join("、")}。已读取到的信息会自动填入，缺失项可以手动补充。`,
+  );
+}
+
+function fieldsFromFormWithAirline() {
+  const fields = readFormFields();
+  const airlineCode = fields.airlineCode;
+  fields.airline = airlineNameForCode(airlineCode) || "";
+  return fields;
+}
+
+function buildBatchEntry(item) {
+  const fields = { ...item.fields };
+  const now = new Date().toISOString();
+  const airline = airlineNameForCode(fields.airlineCode) || "";
+  return sanitizeEntry({
+    ...fields,
+    airline,
+    photo: item.photo,
+    id: uid(),
+    demo: false,
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+function validateBatchItems() {
+  captureCurrentBatchItem();
+  for (let index = 0; index < state.batch.items.length; index += 1) {
+    const item = state.batch.items[index];
+    const fields = item.fields || {};
+    if (!fields.registration?.trim()) {
+      goToBatchItem(index);
+      clearFormErrors();
+      setFormError(ui.registration, ui.registrationError, "请填写飞机注册号");
+      ui.registration.focus();
+      showToast(`第 ${index + 1} 张还缺飞机注册号`, "error");
+      return false;
+    }
+    if (!fields.shotAt || !parseShotAt(fields.shotAt)) {
+      goToBatchItem(index);
+      clearFormErrors();
+      setFormError(ui.shotAt, ui.shotAtError, "请选择有效的拍摄时间");
+      ui.shotAt.focus();
+      showToast(`第 ${index + 1} 张的拍摄时间无效`, "error");
+      return false;
+    }
+  }
+  return true;
+}
+
+async function saveBatchEntries(event) {
+  event.preventDefault();
+  if (state.batch.processing || state.saving) return;
+  if (!validateBatchItems()) return;
+
+  const total = state.batch.items.length;
+  const saved = [];
+  const savedKeys = new Set();
+  state.saving = true;
+  ui.saveEntryBtn.disabled = true;
+  ui.saveEntryBtn.classList.add("is-saving");
+  try {
+    for (let index = 0; index < state.batch.items.length; index += 1) {
+      const item = state.batch.items[index];
+      ui.saveEntryText.textContent =
+        state.mode === "cloud" && item.photo?.startsWith("data:")
+          ? `上传 ${index + 1} / ${total}`
+          : `保存 ${index + 1} / ${total}`;
+      let photo = item.photo;
+      if (state.mode === "cloud" && photo.startsWith("data:")) {
+        photo = await cloudUploadPhoto(photo);
+      }
+      const candidate = sanitizeEntry({
+        ...buildBatchEntry(item),
+        photo,
+      });
+      if (!candidate) throw new Error("档案信息不完整，请检查后重试。");
+      let entry;
+      if (state.mode === "local") {
+        entry = await idbPut(candidate).catch((error) => {
+          throw friendlyStorageError(error);
+        });
+      } else {
+        entry = await cloudCreate(candidate);
+      }
+      saved.push(entry);
+      savedKeys.add(item.key);
+    }
+
+    state.entries.unshift(...saved);
+    state.formDirty = false;
+    state.saving = false;
+    closeDialog(ui.entryDialog);
+    resetBatchMode();
+    renderAll();
+    showToast(`已保存 ${saved.length} 条档案`, "success");
+  } catch (error) {
+    if (saved.length) {
+      state.entries.unshift(...saved);
+      state.batch.items = state.batch.items.filter((item) => !savedKeys.has(item.key));
+      state.batch.index = state.batch.items.length ? 0 : -1;
+      renderAll();
+      renderBatchGlobalView();
+      showToast(
+        `已保存 ${saved.length} 条，剩余 ${state.batch.items.length} 条失败：${
+          error.message || "请重试"
+        }`,
+        "error",
+      );
+      if (!state.batch.items.length) {
+        closeDialog(ui.entryDialog);
+        resetBatchMode();
+      }
+    } else {
+      showToast(error.message || "批量保存失败，请重试", "error");
+    }
+  } finally {
+    state.saving = false;
+    ui.saveEntryBtn.classList.remove("is-saving");
+    if (!state.batch.active) {
+      ui.saveEntryBtn.disabled = false;
+      ui.saveEntryText.textContent = state.editingId ? "保存修改" : "保存档案";
+    }
+  }
+}
+
+async function handleBatchFiles(fileList) {
+  const allFiles = [...(fileList || [])].filter((file) =>
+    file.type?.startsWith("image/"),
+  );
+  if (!allFiles.length) return;
+  const files = allFiles.slice(0, MAX_BATCH);
+  if (allFiles.length > MAX_BATCH) {
+    showToast(`单次最多导入 ${MAX_BATCH} 张，已取前 ${MAX_BATCH} 张。`, "error");
+  }
+  if (state.photoProcessing) {
+    showToast("照片还在处理中，请稍后再试。", "error");
+    return;
+  }
+  if (state.pendingPhoto) {
+    const ok = await confirmAction({
+      title: "开始批量导入？",
+      message: "当前单张照片会被清空，批量队列里的照片需要重新填写档案信息。",
+      confirmLabel: "开始导入",
+      cancelLabel: "取消",
+      danger: false,
+    });
+    if (!ok) return;
+  }
+  const timeZone = ui.exifTimezone.value || DEFAULT_TIMEZONE;
+  writePref(PREFS.timezone, timeZone);
+  state.batch = {
+    active: true,
+    items: files.map((file) => ({
+      key: uid(),
+      file,
+      fileName: file.name || "未命名照片",
+      photo: "",
+      bytes: 0,
+      width: 0,
+      height: 0,
+      exif: null,
+      fields: blankBatchFields(null, timeZone),
+      error: "",
+    })),
+    index: -1,
+    processing: false,
+    timezone: timeZone,
+    progress: 0,
+    warnings: null,
+  };
+  state.editingId = null;
+  state.pendingPhoto = "";
+  state.formDirty = true;
+  state.formShotOffset = zoneOffsetForWallTime(localDatetimeValue(), timeZone);
+  state.formShotTimezone = timeZone;
+  state.formOffsetSource = "zone";
+  ui.entryForm.reset();
+  ui.exifTimezone.value = timeZone;
+  state.batch.timezone = timeZone;
+  ui.shotAt.value = localDatetimeValue();
+  setLiveryChoice(false);
+  clearFormErrors();
+  ui.photoInput.value = "";
+  ui.batchPhotoInput.value = "";
+  renderBatchGlobalView();
+  await processBatchItems();
+}
+
 function openEntryDialog(entry = null) {
   if (detailDialogOpen()) {
     state.returnToDetailId = entry?.id || state.detailId || null;
@@ -1419,11 +2285,34 @@ function openEntryDialog(entry = null) {
   state.pendingPhoto = entry?.photo ? safePhoto(entry.photo) : "";
   state.formDirty = false;
   state.photoProcessing = false;
+  state.lastExif = null;
+  state.shotAtTouched = Boolean(entry);
+  const storedZone = readPref(PREFS.timezone);
+  const preferredZone = EXIF_ZONES[storedZone]
+    ? storedZone
+    : state.batch.timezone || DEFAULT_TIMEZONE;
+  const activeZone =
+    EXIF_ZONES[entry?.shotTimezone] ? entry.shotTimezone : preferredZone;
+  ui.exifTimezone.value = activeZone;
+  state.formShotTimezone = entry
+    ? entry.shotTimezone || (entry.shotOffset ? "" : preferredZone)
+    : preferredZone;
+  state.formShotOffset =
+    entry?.shotOffset ||
+    zoneOffsetForWallTime(entry?.shotAt || localDatetimeValue(), activeZone) ||
+    "";
+  state.formOffsetSource = entry?.shotOffset ? "exif" : "zone";
+  resetBatchMode();
   clearFormErrors();
   hideAirlineSuggestions();
   ui.entryForm.reset();
+  ui.exifTimezone.value = activeZone;
+  state.batch.timezone = activeZone;
   ui.photoInput.value = "";
+  ui.batchPhotoInput.value = "";
   ui.photoLoading.hidden = true;
+  ui.photoChange.hidden = true;
+  ui.photoDrop.setAttribute("aria-label", "点击或拖拽上传照片");
   ui.entryForm.querySelector(".form-scroll").scrollTop = 0;
 
   if (entry) {
@@ -1470,11 +2359,22 @@ function detailDialogOpen() {
 
 async function requestCloseEntryDialog() {
   if (state.saving) return;
-  if (state.photoProcessing) {
-    showToast("照片还在处理中，请稍等一秒。", "error");
+  if (state.photoProcessing || state.batch.processing) {
+    showToast(
+      state.batch.processing ? "批量照片还在读取中，请稍候。" : "照片还在处理中，请稍等一秒。",
+      "error",
+    );
     return;
   }
-  if (state.formDirty) {
+  if (state.batch.active) {
+    const ok = await confirmAction({
+      title: `放弃这 ${state.batch.items.length} 张照片？`,
+      message: "批量导入的内容还没有保存，关闭后需要重新选择照片。",
+      confirmLabel: "放弃批量导入",
+      cancelLabel: "继续编辑",
+    });
+    if (!ok) return;
+  } else if (state.formDirty) {
     const ok = await confirmAction({
       title: "放弃这次修改？",
       message: "照片和填写的内容不会被保存。",
@@ -1486,7 +2386,10 @@ async function requestCloseEntryDialog() {
   state.formDirty = false;
   state.editingId = null;
   state.photoProcessing = false;
+  state.pendingPhoto = "";
+  state.lastExif = null;
   hideAirlineSuggestions();
+  resetBatchMode();
   const returnId = state.returnToDetailId;
   state.returnToDetailId = null;
   closeDialog(ui.entryDialog);
@@ -1568,18 +2471,43 @@ function loadImage(file) {
   });
 }
 
+function applyExifToSingleForm(exif) {
+  if (!exif) return;
+  if (exif.date && !state.shotAtTouched) {
+    ui.shotAt.value = exif.date.wall;
+  }
+  if (exif.device && !ui.device.value.trim()) ui.device.value = exif.device;
+  if (exif.lens && !ui.lens.value.trim()) ui.lens.value = exif.lens;
+  if (exif.offset) {
+    state.formShotOffset = exif.offset;
+    state.formShotTimezone = exif.timezone || "";
+    state.formOffsetSource = exif.offsetSource || "";
+  }
+  ui.shotAt.removeAttribute("aria-invalid");
+  ui.shotAtError.textContent = "";
+  syncTimezoneControl();
+}
+
 async function handlePhotoFile(file) {
   if (!file || state.photoProcessing) return;
   state.photoProcessing = true;
   ui.photoLoading.hidden = false;
   ui.photoDrop.setAttribute("aria-busy", "true");
   try {
+    const exif = await readPhotoExif(
+      file,
+      ui.exifTimezone.value || DEFAULT_TIMEZONE,
+    );
+    state.lastExif = exif;
     const result = await compressImage(file);
     state.pendingPhoto = result.dataUrl;
+    applyExifToSingleForm(exif);
     markFormDirty();
+    renderExifBanner(exif);
     renderPhotoState(
       `已压缩 · ${formatBytes(result.approxBytes)} · ${result.width}×${result.height}`,
     );
+    setTimeout(() => showSingleExifNotice(exif), 160);
   } catch (error) {
     showToast(error.message || "照片处理失败", "error");
   } finally {
@@ -1592,6 +2520,10 @@ async function handlePhotoFile(file) {
 
 async function saveEntry(event) {
   event.preventDefault();
+  if (state.batch.active) {
+    await saveBatchEntries(event);
+    return;
+  }
   if (state.saving) return;
   if (state.photoProcessing) {
     showToast("照片还在处理中，请稍等一秒。", "error");
@@ -1626,12 +2558,18 @@ async function saveEntry(event) {
     airlineNameForCode(airlineCode) ||
     (existing?.airlineCode === airlineCode ? existing.airline || "" : "");
   const specialLivery = Boolean(state.formSpecialLivery);
+  const shotOffset =
+    state.formOffsetSource === "zone" && state.formShotTimezone
+      ? zoneOffsetForWallTime(shotAt, state.formShotTimezone) || state.formShotOffset
+      : state.formShotOffset;
   const fields = {
     registration,
     aircraftType: ui.aircraftType.value.trim(),
     airline,
     airlineCode,
     shotAt,
+    shotOffset,
+    shotTimezone: state.formShotTimezone,
     airport: ui.airport.value.trim(),
     spot: ui.spotField.value.trim(),
     device: ui.device.value.trim(),
@@ -2279,8 +3217,14 @@ function bindEvents() {
       renderAirlineSuggestions();
     }
     if (event.target === ui.shotAt) {
+      state.shotAtTouched = true;
       ui.shotAt.removeAttribute("aria-invalid");
       ui.shotAtError.textContent = "";
+      if (state.formOffsetSource === "zone" && state.formShotTimezone) {
+        state.formShotOffset =
+          zoneOffsetForWallTime(ui.shotAt.value, state.formShotTimezone) ||
+          state.formShotOffset;
+      }
     }
     markFormDirty();
   });
@@ -2339,11 +3283,16 @@ function bindEvents() {
   });
 
   ui.photoDrop.addEventListener("click", () => {
+    if (state.batch.active) {
+      showToast("批量导入中不能替换单张照片，请先移除或保存。", "info");
+      return;
+    }
     if (!state.photoProcessing) ui.photoInput.click();
   });
   ui.photoDrop.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
+      if (state.batch.active) return;
       if (!state.photoProcessing) ui.photoInput.click();
     }
   });
@@ -2351,14 +3300,24 @@ function bindEvents() {
     handlePhotoFile(ui.photoInput.files?.[0]),
   );
   ui.removePhoto.addEventListener("click", () => {
+    if (state.batch.active) return;
     state.pendingPhoto = "";
+    state.lastExif = null;
+    state.formOffsetSource = "zone";
+    state.formShotTimezone = ui.exifTimezone.value || DEFAULT_TIMEZONE;
+    state.formShotOffset =
+      zoneOffsetForWallTime(ui.shotAt.value, state.formShotTimezone) ||
+      state.formShotOffset;
+    ui.exifBanner.hidden = true;
+    ui.shotAtHint.hidden = true;
     markFormDirty();
     renderPhotoState();
+    syncTimezoneControl();
   });
   for (const eventName of ["dragenter", "dragover"]) {
     ui.photoDrop.addEventListener(eventName, (event) => {
       event.preventDefault();
-      ui.photoDrop.classList.add("is-dragging");
+      if (!state.batch.active) ui.photoDrop.classList.add("is-dragging");
     });
   }
   for (const eventName of ["dragleave", "drop"]) {
@@ -2369,9 +3328,63 @@ function bindEvents() {
     });
   }
   ui.photoDrop.addEventListener("drop", (event) => {
-    const file = event.dataTransfer?.files?.[0];
-    if (file) handlePhotoFile(file);
+    if (state.batch.active) return;
+    const files = [...(event.dataTransfer?.files || [])];
+    if (files.length > 1) handleBatchFiles(files);
+    else if (files[0]) handlePhotoFile(files[0]);
   });
+
+  ui.batchImportBtn.addEventListener("click", () => ui.batchPhotoInput.click());
+  ui.batchPhotoInput.addEventListener("change", () => {
+    const files = [...(ui.batchPhotoInput.files || [])];
+    ui.batchPhotoInput.value = "";
+    handleBatchFiles(files);
+  });
+  ui.exifTimezone.addEventListener("change", () => {
+    const value = ui.exifTimezone.value || DEFAULT_TIMEZONE;
+    writePref(PREFS.timezone, value);
+    state.batch.timezone = value;
+    if (!state.batch.active && state.formOffsetSource !== "exif") {
+      state.formShotTimezone = value;
+      state.formOffsetSource = "zone";
+      state.formShotOffset =
+        zoneOffsetForWallTime(ui.shotAt.value, value) || state.formShotOffset;
+      if (state.lastExif && state.lastExif.offsetSource === "zone") {
+        state.lastExif.offset =
+          zoneOffsetForWallTime(state.lastExif.date?.wall || ui.shotAt.value, value) ||
+          state.lastExif.offset;
+        state.lastExif.timezone = value;
+        state.lastExif.zoneText = `${timezoneLabel(value)} ${state.lastExif.offset}`;
+        state.formShotOffset = state.lastExif.offset;
+        renderExifBanner(state.lastExif);
+      }
+    }
+    syncTimezoneControl();
+  });
+  ui.batchPrev.addEventListener("click", () => navigateBatch(-1));
+  ui.batchNext.addEventListener("click", () => navigateBatch(1));
+  ui.batchThumbs.addEventListener("click", (event) => {
+    const remove = event.target.closest("[data-batch-remove]");
+    if (remove) {
+      event.preventDefault();
+      removeBatchItem(Number(remove.dataset.batchRemove));
+      return;
+    }
+    const open = event.target.closest("[data-batch-open]");
+    if (open) goToBatchItem(Number(open.dataset.batchOpen));
+  });
+  const batchFieldMap = [
+    [ui.batchAirport, "airport"],
+    [ui.batchSpot, "spot"],
+    [ui.batchDevice, "device"],
+  ];
+  for (const [input, field] of batchFieldMap) {
+    input.addEventListener("input", () => {
+      if (input.disabled) return;
+      for (const item of state.batch.items) item.fields[field] = input.value;
+      markFormDirty();
+    });
+  }
 
   ui.prevEntryBtn.addEventListener("click", () => navigateDetail(-1));
   ui.nextEntryBtn.addEventListener("click", () => navigateDetail(1));
@@ -2411,11 +3424,21 @@ function bindEvents() {
     if (event.target === ui.confirmDialog) resolveConfirm(false);
   });
 
+  ui.noticeOk.addEventListener("click", closeNotice);
+  ui.noticeDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeNotice();
+  });
+  ui.noticeDialog.addEventListener("click", (event) => {
+    if (event.target === ui.noticeDialog) closeNotice();
+  });
+
   ui.entryDialog.addEventListener("cancel", (event) => {
+    if (ui.noticeDialog?.open) return;
     event.preventDefault();
     requestCloseEntryDialog();
   });
-  for (const dialog of [ui.entryDialog, ui.detailDialog, ui.dataDialog]) {
+  for (const dialog of [ui.entryDialog, ui.detailDialog, ui.dataDialog, ui.noticeDialog]) {
     dialog.addEventListener("click", (event) => {
       if (event.target !== dialog) return;
       if (dialog === ui.entryDialog) requestCloseEntryDialog();
@@ -2472,7 +3495,7 @@ function bindEvents() {
   );
 
   window.addEventListener("beforeunload", (event) => {
-    if (state.formDirty || state.saving) {
+    if (state.formDirty || state.saving || state.batch.active) {
       event.preventDefault();
       event.returnValue = "";
     }

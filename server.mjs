@@ -113,6 +113,8 @@ function normalizeEntry(input, previous = {}) {
     airline,
     airlineCode,
     shotAt,
+    shotOffset: cleanText(input.shotOffset, 8),
+    shotTimezone: cleanText(input.shotTimezone, 60),
     airport: cleanText(input.airport, 120),
     spot: cleanText(input.spot, 160),
     device: cleanText(input.device, 120),

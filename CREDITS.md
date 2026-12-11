@@ -17,3 +17,7 @@ The sample metadata (airline, registration, time, spot, etc.) is supplied by the
 ## Type and icons
 
 The interface uses system fonts only. Icons are original inline SVG paths drawn for this project.
+
+## EXIF parser
+
+`public/vendor/exifr.esm.mjs` is the browser ESM build of [exifr](https://github.com/MikeKovarik/exifr) 7.1.3, vendored locally so the app does not depend on a CDN. It is distributed under the MIT License; the license text is kept in `public/vendor/exifr.LICENSE`.
