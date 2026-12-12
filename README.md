@@ -17,7 +17,7 @@
 - **批量导入**：一次最多 20 张；首屏总览缩略图，可删除、可统一填写一致的机场 / 机位 / 设备，再逐张补充注册号等信息并一起保存。
 - **航司代码输入**：使用 `MU`、`CA`、`CZ` 等 IATA 代码，内置常用航司表；输入后弹出紧凑的候选面板，按代码前缀筛选，选中后自动补全航司名称。手机端不再调用系统全屏选择器。
 - **货运航司**：内置 FX、CV、CK、5X、O3 等 20+ 国内外货运代码，候选项会标注「货运」。
-- **自定义记录控件**：机型、机场、机位、设备、彩绘名称使用内联二级候选面板；拍摄时间使用自绘日历与时间面板，手机端不再调用系统 datalist / 日期选择器。
+- **自定义记录控件**：机型、机场、机位、设备、彩绘名称使用内联二级候选面板；拍摄时间使用自绘日历与时间面板，手机端不再调用系统 datalist / 日期选择器。机场、机位、设备、彩绘候选只汇总已保存档案里出现过的值，不内置静态选项；机型仍保留常用机型表。
 - **彩绘档案**：可标记是否为彩绘，选择「是」后填写彩绘名称；档案卡显示彩绘标签，详情显示彩绘名称。
 - **统计**：底部导航新增「统计」区域，用环形扇形图展示所有档案的机场占比、机位占比，并给出总架次、机场数、机位数、航司数。
 - **更精简的导航**：手机底部只保留「档案 / 记录 / 统计」；数据管理已合并到顶部的存储按钮，点击即可打开存储与数据面板。
@@ -75,6 +75,8 @@ HOST=0.0.0.0 npm start
 
 拍摄时间字段现在是只读文本 + 自绘日历按钮，点击后在表单内展开日历与时间输入；机型、机场、机位、设备、彩绘名称使用内联二级候选面板。所有控件都在页面内展开，不调用系统 datalist、日期或时间选择器。
 
+机场、机位、拍摄设备、彩绘名称的候选只来自你已经保存的档案：新记录保存后会出现在下一次的候选里，不再提供内置城市 / 设备 / 彩绘列表。机型仍保留一份常用机型表，航司代码也继续使用内置 IATA 表。
+
 编辑面板照片区下方新增一行：左侧「批量导入」，右侧「EXIF 时区」。批量导入规则：
 
 - 一次最多 20 张；超出时会提示并只取前 20 张。
@@ -116,7 +118,7 @@ GitHub Pages 只能托管静态网页，不能运行 `server.mjs`。所以：
 
 1. 注册 / 登录 GitHub，安装 [GitHub Desktop](https://desktop.github.com/)。
 2. 在 GitHub Desktop 里选择 **File → Add local repository**，选择本目录 `aerolog`。如果提示不是 Git 仓库，按提示创建仓库。
-3. 填写提交信息（例如 `AEROLOG 1.4.2`），点击 **Commit to main**。
+3. 填写提交信息（例如 `AEROLOG 1.4.3`），点击 **Commit to main**。
 4. 点击 **Publish repository**，建议勾选 **Public**（GitHub Pages 免费版需要公开仓库），然后发布。
 5. 打开该仓库的 **Settings → Pages**，在 **Build and deployment → Source** 选择 **GitHub Actions**。仓库里的工作流会自动构建，约 1–2 分钟后上线。
 6. 访问 `https://你的用户名.github.io/仓库名/`。例如仓库名是 `aerolog`，地址就是 `https://你的用户名.github.io/aerolog/`。
@@ -129,7 +131,7 @@ GitHub Pages 只能托管静态网页，不能运行 `server.mjs`。所以：
 cd aerolog
 git init
 git add .
-git commit -m "AEROLOG 1.4.2"
+git commit -m "AEROLOG 1.4.3"
 git branch -M main
 git remote add origin https://github.com/你的用户名/aerolog.git
 git push -u origin main
@@ -188,7 +190,7 @@ aerolog/
 │  ├─ styles.css
 │  ├─ js/app.js               # 界面、IndexedDB、云端同步
 │  ├─ js/airlines.js          # 常用航司代码表（含货运标记）
-│  ├─ js/catalog.js           # 机型 / 机场 / 机位 / 设备 / 彩绘候选
+│  ├─ js/catalog.js           # 常用机型候选
 │  ├─ js/samples.js           # 示例档案
 │  ├─ vendor/exifr.esm.mjs    # 本地打包的 EXIF 解析库
 │  └─ assets/samples/         # 示例照片

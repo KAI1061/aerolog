@@ -1,8 +1,9 @@
 /**
- * Practical, hand-curated suggestion values.
+ * Static aircraft type suggestions.
  *
- * These lists are only suggestions: every field still accepts free text, and
- * values already present in the archive are merged in by app.js.
+ * Airport, spot, device and livery suggestions are built from the user's
+ * saved archive at runtime, so those menus only contain values they have
+ * already used. Every field still accepts free text.
  */
 
 export const AIRCRAFT_TYPES = [
@@ -37,94 +38,4 @@ export const AIRCRAFT_TYPES = [
   "Embraer E195",
   "ATR 72-600",
   "McDonnell Douglas MD-11F",
-];
-
-export const AIRPORT_OPTIONS = [
-  "深圳宝安 · SZX",
-  "厦门高崎 · XMN",
-  "上海虹桥 · SHA",
-  "上海浦东 · PVG",
-  "北京首都 · PEK",
-  "北京大兴 · PKX",
-  "广州白云 · CAN",
-  "成都天府 · TFU",
-  "成都双流 · CTU",
-  "重庆江北 · CKG",
-  "杭州萧山 · HGH",
-  "南京禄口 · NKG",
-  "武汉天河 · WUH",
-  "西安咸阳 · XIY",
-  "昆明长水 · KMG",
-  "青岛胶东 · TAO",
-  "海口美兰 · HAK",
-  "三亚凤凰 · SYX",
-  "香港国际 · HKG",
-  "澳门国际 · MFM",
-  "台北桃园 · TPE",
-  "台北松山 · TSA",
-  "东京成田 · NRT",
-  "东京羽田 · HND",
-  "首尔仁川 · ICN",
-  "新加坡樟宜 · SIN",
-  "曼谷素万那普 · BKK",
-  "吉隆坡 · KUL",
-  "迪拜 · DXB",
-  "多哈 · DOH",
-  "阿布扎比 · AUH",
-  "伊斯坦布尔 · IST",
-  "伦敦希思罗 · LHR",
-  "巴黎戴高乐 · CDG",
-  "法兰克福 · FRA",
-  "阿姆斯特丹 · AMS",
-  "苏黎世 · ZRH",
-  "纽约肯尼迪 · JFK",
-  "洛杉矶 · LAX",
-  "旧金山 · SFO",
-  "悉尼 · SYD",
-  "奥克兰 · AKL",
-];
-
-export const SPOT_OPTIONS = [
-  "新和公交总站",
-  "机场南路天桥",
-  "高崎机场 T4 航站楼",
-  "T1 南侧草坪",
-  "T2 南侧围栏",
-  "T2 观景窗",
-  "16/33 跑道西侧",
-  "32R 跑道边",
-  "Millbrae 海滩",
-  "西湾红树林",
-  "跑道尽头",
-  "航站楼观景台",
-  "货站围栏",
-];
-
-export const DEVICE_OPTIONS = [
-  "REDMI K80 Pro",
-  "Sony A7 IV",
-  "Sony A7R V",
-  "Canon EOS R5",
-  "Canon EOS R6 Mark II",
-  "Nikon Z8",
-  "Nikon Z9",
-  "Fujifilm X-T5",
-  "Fujifilm X-H2S",
-  "iPhone 16 Pro",
-  "iPhone 15 Pro",
-  "DJI Air 3",
-];
-
-export const LIVERY_OPTIONS = [
-  "星空联盟号",
-  "天合联盟号",
-  "寰宇一家号",
-  "全球首架C919",
-  "Hello Kitty 彩绘",
-  "大美武隆",
-  "鲲鹏号",
-  "上海世技赛",
-  "天翼云",
-  "迪士尼彩绘",
-  "原神彩绘",
 ];

@@ -5,13 +5,7 @@ import {
   airlineNameForCode,
 } from "./airlines.js";
 import { parse as parseExif } from "../vendor/exifr.esm.mjs";
-import {
-  AIRCRAFT_TYPES,
-  AIRPORT_OPTIONS,
-  DEVICE_OPTIONS,
-  LIVERY_OPTIONS,
-  SPOT_OPTIONS,
-} from "./catalog.js";
+import { AIRCRAFT_TYPES } from "./catalog.js";
 
 /* =========================================================
    AEROLOG · client
@@ -1722,15 +1716,13 @@ const COMBO_DEFS = [
     input: "airport",
     panel: "airportSuggest",
     list: "airportSuggestList",
-    values: AIRPORT_OPTIONS,
     entryKey: "airport",
   },
   {
     key: "spot",
-    input: "spot",
+    input: "spotField",
     panel: "spotSuggest",
     list: "spotSuggestList",
-    values: SPOT_OPTIONS,
     entryKey: "spot",
   },
   {
@@ -1738,7 +1730,6 @@ const COMBO_DEFS = [
     input: "device",
     panel: "deviceSuggest",
     list: "deviceSuggestList",
-    values: DEVICE_OPTIONS,
     entryKey: "device",
   },
   {
@@ -1746,7 +1737,6 @@ const COMBO_DEFS = [
     input: "liveryName",
     panel: "liveryNameSuggest",
     list: "liveryNameSuggestList",
-    values: LIVERY_OPTIONS,
     entryKey: "liveryName",
   },
   {
@@ -1754,7 +1744,6 @@ const COMBO_DEFS = [
     input: "batchAirport",
     panel: "batchAirportSuggest",
     list: "batchAirportSuggestList",
-    values: AIRPORT_OPTIONS,
     entryKey: "airport",
   },
   {
@@ -1762,7 +1751,6 @@ const COMBO_DEFS = [
     input: "batchSpot",
     panel: "batchSpotSuggest",
     list: "batchSpotSuggestList",
-    values: SPOT_OPTIONS,
     entryKey: "spot",
   },
   {
@@ -1770,7 +1758,6 @@ const COMBO_DEFS = [
     input: "batchDevice",
     panel: "batchDeviceSuggest",
     list: "batchDeviceSuggestList",
-    values: DEVICE_OPTIONS,
     entryKey: "device",
   },
 ];
