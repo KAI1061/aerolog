@@ -5,6 +5,13 @@ import {
   airlineNameForCode,
 } from "./airlines.js";
 import { parse as parseExif } from "../vendor/exifr.esm.mjs";
+import {
+  AIRCRAFT_TYPES,
+  AIRPORT_OPTIONS,
+  DEVICE_OPTIONS,
+  LIVERY_OPTIONS,
+  SPOT_OPTIONS,
+} from "./catalog.js";
 
 /* =========================================================
    AEROLOG · client
@@ -179,6 +186,42 @@ function localDatetimeValue(date = new Date()) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
     date.getHours(),
   )}:${pad(date.getMinutes())}`;
+}
+
+function normalizeShotAtValue(value) {
+  const raw = String(value || "")
+    .trim()
+    .replace(/[/.]/g, "-")
+    .replace(/\s+/g, "T");
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2})?$/.exec(raw);
+  if (!match) return "";
+  const [year, month, day, hour, minute] = match.slice(1).map(Number);
+  const date = new Date(year, month - 1, day, hour, minute);
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.getFullYear() !== year ||
+    date.getMonth() + 1 !== month ||
+    date.getDate() !== day ||
+    date.getHours() !== hour ||
+    date.getMinutes() !== minute
+  ) {
+    return "";
+  }
+  return `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}`;
+}
+
+function setShotAtValue(value) {
+  const wall = normalizeShotAtValue(value) || normalizeShotAtValue(localDatetimeValue());
+  ui.shotAt.value = wall.replace("T", " ");
+  ui.shotAt.dataset.value = wall;
+}
+
+function readShotAtValue() {
+  return (
+    normalizeShotAtValue(ui.shotAt.value) ||
+    normalizeShotAtValue(ui.shotAt.dataset.value) ||
+    ""
+  );
 }
 
 function formatOffset(minutes) {
@@ -719,6 +762,8 @@ async function loadModeEntries(mode) {
 async function init() {
   cacheDom();
   bindEvents();
+  setupComboFields();
+  setupDatePicker();
 
   state.view = readPref(PREFS.view) === "list" ? "list" : "grid";
   state.sort = ["newest", "oldest", "registration", "recently-added"].includes(
@@ -818,6 +863,8 @@ function cacheDom() {
   ui.registration = $("registration");
   ui.registrationError = $("registrationError");
   ui.aircraftType = $("aircraftType");
+  ui.aircraftTypeSuggest = $("aircraftTypeSuggest");
+  ui.aircraftTypeSuggestList = $("aircraftTypeSuggestList");
   ui.airlineField = $("airlineField");
   ui.airlineCode = $("airlineCode");
   ui.airlineNameHint = $("airlineNameHint");
@@ -826,12 +873,31 @@ function cacheDom() {
   ui.liveryChoiceButtons = [...ui.entryDialog.querySelectorAll("[data-livery-choice]")];
   ui.liveryNameField = $("liveryNameField");
   ui.liveryName = $("liveryName");
+  ui.liveryNameSuggest = $("liveryNameSuggest");
+  ui.liveryNameSuggestList = $("liveryNameSuggestList");
   ui.shotAt = $("shotAt");
   ui.shotAtError = $("shotAtError");
   ui.shotAtHint = $("shotAtHint");
+  ui.shotAtPicker = $("shotAtPicker");
+  ui.shotAtPickerBtn = $("shotAtPickerBtn");
+  ui.shotAtMonth = $("shotAtMonth");
+  ui.shotAtDays = $("shotAtDays");
+  ui.shotAtPrev = $("shotAtPrev");
+  ui.shotAtNext = $("shotAtNext");
+  ui.shotAtHour = $("shotAtHour");
+  ui.shotAtMinute = $("shotAtMinute");
+  ui.shotAtNow = $("shotAtNow");
+  ui.shotAtApply = $("shotAtApply");
+  ui.shotAtCancel = $("shotAtCancel");
   ui.airport = $("airport");
+  ui.airportSuggest = $("airportSuggest");
+  ui.airportSuggestList = $("airportSuggestList");
   ui.spotField = $("spot");
+  ui.spotSuggest = $("spotSuggest");
+  ui.spotSuggestList = $("spotSuggestList");
   ui.device = $("device");
+  ui.deviceSuggest = $("deviceSuggest");
+  ui.deviceSuggestList = $("deviceSuggestList");
   ui.lens = $("lens");
   ui.notes = $("notes");
   ui.photoDrop = $("photoDrop");
@@ -858,8 +924,14 @@ function cacheDom() {
   ui.batchGlobalCount = $("batchGlobalCount");
   ui.batchGlobalPanel = $("batchGlobalPanel");
   ui.batchAirport = $("batchAirport");
+  ui.batchAirportSuggest = $("batchAirportSuggest");
+  ui.batchAirportSuggestList = $("batchAirportSuggestList");
   ui.batchSpot = $("batchSpot");
+  ui.batchSpotSuggest = $("batchSpotSuggest");
+  ui.batchSpotSuggestList = $("batchSpotSuggestList");
   ui.batchDevice = $("batchDevice");
+  ui.batchDeviceSuggest = $("batchDeviceSuggest");
+  ui.batchDeviceSuggestList = $("batchDeviceSuggestList");
   ui.batchAirportHint = $("batchAirportHint");
   ui.batchSpotHint = $("batchSpotHint");
   ui.batchDeviceHint = $("batchDeviceHint");
@@ -927,11 +999,6 @@ function cacheDom() {
 
   ui.importFile = $("importFile");
   ui.toasts = $("toasts");
-  ui.aircraftTypeList = $("aircraftTypeList");
-  ui.liveryNameList = $("liveryNameList");
-  ui.airportList = $("airportList");
-  ui.spotList = $("spotList");
-  ui.deviceList = $("deviceList");
 }
 
 /* ---------- Rendering ---------- */
@@ -957,7 +1024,6 @@ function renderAll() {
   renderStats();
   renderHero();
   renderFilterOptions();
-  renderDatalists();
   renderCollection();
   renderDataPanel();
   renderStatsView();
@@ -1047,23 +1113,6 @@ function renderFilterOptions() {
       )
       .join("");
   ui.spotFilter.value = state.spot;
-}
-
-function fillDatalist(element, values) {
-  const unique = [...new Set(values.map((value) => cleanText(value, 160)).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }))
-    .slice(0, 120);
-  element.innerHTML = unique
-    .map((value) => `<option value="${escapeAttr(value)}"></option>`)
-    .join("");
-}
-
-function renderDatalists() {
-  fillDatalist(ui.aircraftTypeList, state.entries.map((entry) => entry.aircraftType));
-  fillDatalist(ui.liveryNameList, state.entries.map((entry) => entry.liveryName));
-  fillDatalist(ui.airportList, state.entries.map((entry) => entry.airport));
-  fillDatalist(ui.spotList, state.entries.map((entry) => entry.spot));
-  fillDatalist(ui.deviceList, state.entries.map((entry) => entry.device));
 }
 
 function computeVisible() {
@@ -1560,16 +1609,18 @@ function updateAirlineHint(matchCount = 0) {
 }
 
 function airlineCatalog() {
-  const catalog = new Map(AIRLINES.map((airline) => [airline.code, airline.name]));
+  const catalog = new Map(
+    AIRLINES.map((airline) => [airline.code, { code: airline.code, name: airline.name, cargo: Boolean(airline.cargo) }]),
+  );
   for (const entry of state.entries) {
     const code = (entry.airlineCode || airlineCodeForName(entry.airline) || "").toUpperCase();
     if (code && !catalog.has(code)) {
-      catalog.set(code, entry.airline || "");
+      catalog.set(code, { code, name: entry.airline || "", cargo: false });
     }
   }
-  return [...catalog.entries()]
-    .map(([code, name]) => ({ code, name }))
-    .sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
+  return [...catalog.values()].sort((a, b) =>
+    a.code.localeCompare(b.code, "en", { numeric: true }),
+  );
 }
 
 function hideAirlineSuggestions() {
@@ -1615,6 +1666,7 @@ function renderAirlineSuggestions() {
         )}">
           <span class="airline-suggestion-code">${escapeHtml(airline.code)}</span>
           <span class="airline-suggestion-name">${escapeHtml(airline.name || "未收录航司")}</span>
+          ${airline.cargo ? '<span class="airline-suggestion-tag">货运</span>' : ""}
         </button>`,
     )
     .join("");
@@ -1650,6 +1702,391 @@ function selectAirlineSuggestion(code) {
   hideAirlineSuggestions();
 }
 
+const comboState = {
+  configs: [],
+  openConfig: null,
+  activeIndex: -1,
+};
+
+const COMBO_DEFS = [
+  {
+    key: "aircraftType",
+    input: "aircraftType",
+    panel: "aircraftTypeSuggest",
+    list: "aircraftTypeSuggestList",
+    values: AIRCRAFT_TYPES,
+    entryKey: "aircraftType",
+  },
+  {
+    key: "airport",
+    input: "airport",
+    panel: "airportSuggest",
+    list: "airportSuggestList",
+    values: AIRPORT_OPTIONS,
+    entryKey: "airport",
+  },
+  {
+    key: "spot",
+    input: "spot",
+    panel: "spotSuggest",
+    list: "spotSuggestList",
+    values: SPOT_OPTIONS,
+    entryKey: "spot",
+  },
+  {
+    key: "device",
+    input: "device",
+    panel: "deviceSuggest",
+    list: "deviceSuggestList",
+    values: DEVICE_OPTIONS,
+    entryKey: "device",
+  },
+  {
+    key: "liveryName",
+    input: "liveryName",
+    panel: "liveryNameSuggest",
+    list: "liveryNameSuggestList",
+    values: LIVERY_OPTIONS,
+    entryKey: "liveryName",
+  },
+  {
+    key: "batchAirport",
+    input: "batchAirport",
+    panel: "batchAirportSuggest",
+    list: "batchAirportSuggestList",
+    values: AIRPORT_OPTIONS,
+    entryKey: "airport",
+  },
+  {
+    key: "batchSpot",
+    input: "batchSpot",
+    panel: "batchSpotSuggest",
+    list: "batchSpotSuggestList",
+    values: SPOT_OPTIONS,
+    entryKey: "spot",
+  },
+  {
+    key: "batchDevice",
+    input: "batchDevice",
+    panel: "batchDeviceSuggest",
+    list: "batchDeviceSuggestList",
+    values: DEVICE_OPTIONS,
+    entryKey: "device",
+  },
+];
+
+function comboValues(config) {
+  const fromEntries = state.entries
+    .map((entry) => cleanText(entry[config.entryKey], 160))
+    .filter(Boolean);
+  return [...new Set([...(config.values || []), ...fromEntries])];
+}
+
+function comboMatches(config) {
+  const query = config.input.value.trim().toLowerCase();
+  const values = comboValues(config);
+  const matches = query
+    ? values.filter((value) => value.toLowerCase().includes(query))
+    : values;
+  return matches
+    .slice()
+    .sort((a, b) => {
+      if (query) {
+        const aPrefix = a.toLowerCase().startsWith(query) ? 0 : 1;
+        const bPrefix = b.toLowerCase().startsWith(query) ? 0 : 1;
+        if (aPrefix !== bPrefix) return aPrefix - bPrefix;
+      }
+      return a.localeCompare(b, "zh-CN", { numeric: true });
+    })
+    .slice(0, 60);
+}
+
+function hideCombo(config) {
+  config.panel.hidden = true;
+  config.input.setAttribute("aria-expanded", "false");
+  config.input.removeAttribute("aria-activedescendant");
+  if (comboState.openConfig === config) {
+    comboState.openConfig = null;
+    comboState.activeIndex = -1;
+  }
+}
+
+function hideAllCombos() {
+  for (const config of comboState.configs) hideCombo(config);
+}
+
+function renderCombo(config) {
+  if (comboState.openConfig && comboState.openConfig !== config) {
+    hideCombo(comboState.openConfig);
+  }
+  const matches = comboMatches(config);
+  comboState.openConfig = config;
+  comboState.activeIndex = -1;
+
+  if (!matches.length) {
+    hideCombo(config);
+    return;
+  }
+
+  config.list.innerHTML = matches
+    .map(
+      (value, index) =>
+        `<button class="combo-suggestion" type="button" role="option" tabindex="-1" id="combo-${config.key}-${index}" aria-selected="false" data-combo-value="${escapeAttr(
+          value,
+        )}"><span class="combo-suggestion-value">${escapeHtml(value)}</span></button>`,
+    )
+    .join("");
+  config.panel.hidden = false;
+  config.input.setAttribute("aria-expanded", "true");
+  config.input.removeAttribute("aria-activedescendant");
+  if (window.innerWidth <= 760) {
+    window.setTimeout(() => {
+      if (!config.panel.hidden) config.panel.scrollIntoView({ block: "nearest" });
+    }, 80);
+  }
+}
+
+function setComboActive(config, index) {
+  const options = [...config.list.querySelectorAll(".combo-suggestion")];
+  if (!options.length) return;
+  const next = ((index % options.length) + options.length) % options.length;
+  comboState.activeIndex = next;
+  options.forEach((option, optionIndex) => {
+    const active = optionIndex === next;
+    option.classList.toggle("is-active", active);
+    option.setAttribute("aria-selected", String(active));
+  });
+  config.input.setAttribute("aria-activedescendant", options[next].id);
+  options[next].scrollIntoView({ block: "nearest" });
+}
+
+function selectComboValue(config, value) {
+  config.suppressOpen = true;
+  config.input.value = value;
+  config.input.dispatchEvent(new Event("input", { bubbles: true }));
+  hideCombo(config);
+  config.input.focus({ preventScroll: true });
+  markFormDirty();
+  window.setTimeout(() => {
+    config.suppressOpen = false;
+    hideCombo(config);
+  }, 0);
+}
+
+function bindCombo(config) {
+  config.input.removeAttribute("list");
+  config.input.setAttribute("role", "combobox");
+  config.input.setAttribute("aria-autocomplete", "list");
+  config.input.setAttribute("aria-haspopup", "listbox");
+  config.input.setAttribute("aria-controls", config.list.id);
+  config.input.setAttribute("aria-expanded", "false");
+  config.input.setAttribute("autocomplete", "off");
+  config.input.addEventListener("focus", () => {
+    if (datePickerState.open) closeDatePicker();
+    if (!config.suppressOpen) renderCombo(config);
+  });
+  config.input.addEventListener("click", () => {
+    if (datePickerState.open) closeDatePicker();
+    if (!config.suppressOpen) renderCombo(config);
+  });
+  config.input.addEventListener("input", () => {
+    if (datePickerState.open) closeDatePicker();
+    if (!config.suppressOpen) renderCombo(config);
+  });
+  config.input.addEventListener("blur", () => {
+    window.setTimeout(() => {
+      if (!config.panel.contains(document.activeElement)) hideCombo(config);
+    }, 140);
+  });
+  config.input.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (config.panel.hidden) {
+        renderCombo(config);
+        if (!config.panel.hidden) setComboActive(config, event.key === "ArrowUp" ? -1 : 0);
+      } else {
+        setComboActive(
+          config,
+          comboState.activeIndex + (event.key === "ArrowDown" ? 1 : -1),
+        );
+      }
+      return;
+    }
+    if (event.key === "Enter" && !config.panel.hidden) {
+      event.preventDefault();
+      const options = [...config.list.querySelectorAll(".combo-suggestion")];
+      const active = comboState.activeIndex;
+      if (active >= 0 && options[active]) {
+        selectComboValue(config, options[active].dataset.comboValue);
+      } else {
+        hideCombo(config);
+      }
+      return;
+    }
+    if (event.key === "Escape" && !config.panel.hidden) {
+      event.preventDefault();
+      hideCombo(config);
+    }
+  });
+  config.list.addEventListener("click", (event) => {
+    const option = event.target.closest("[data-combo-value]");
+    if (!option) return;
+    selectComboValue(config, option.dataset.comboValue);
+  });
+}
+
+function setupComboFields() {
+  comboState.configs = COMBO_DEFS.map((definition) => ({
+    ...definition,
+    input: ui[definition.input],
+    panel: ui[definition.panel],
+    list: ui[definition.list],
+  })).filter((config) => config.input && config.panel && config.list);
+  comboState.configs.forEach(bindCombo);
+}
+
+const datePickerState = {
+  open: false,
+  viewYear: 0,
+  viewMonth: 0,
+  date: "",
+  hour: 0,
+  minute: 0,
+};
+
+function renderDatePicker() {
+  const { viewYear, viewMonth, date, hour, minute } = datePickerState;
+  ui.shotAtMonth.textContent = `${viewYear} 年 ${viewMonth + 1} 月`;
+  ui.shotAtHour.value = pad(hour);
+  ui.shotAtMinute.value = pad(minute);
+
+  const firstDay = new Date(viewYear, viewMonth, 1);
+  const leading = (firstDay.getDay() + 6) % 7;
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const today = localDatetimeValue().slice(0, 10);
+  const cells = [];
+  for (let index = 0; index < leading; index += 1) {
+    cells.push('<span class="datetime-day is-empty"></span>');
+  }
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const value = `${viewYear}-${pad(viewMonth + 1)}-${pad(day)}`;
+    const selected = value === date;
+    const isToday = value === today;
+    cells.push(
+      `<button class="datetime-day${selected ? " is-selected" : ""}${
+        isToday ? " is-today" : ""
+      }" type="button" role="gridcell" aria-selected="${selected}" data-date="${value}">${day}</button>`,
+    );
+  }
+  ui.shotAtDays.innerHTML = cells.join("");
+}
+
+function openDatePicker() {
+  if (datePickerState.open) return;
+  hideAllCombos();
+  const wall = readShotAtValue();
+  const date = parseShotAt(wall) || new Date();
+  datePickerState.open = true;
+  datePickerState.viewYear = date.getFullYear();
+  datePickerState.viewMonth = date.getMonth();
+  datePickerState.date = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate(),
+  )}`;
+  datePickerState.hour = date.getHours();
+  datePickerState.minute = date.getMinutes();
+  renderDatePicker();
+  ui.shotAtPicker.hidden = false;
+  ui.shotAt.setAttribute("aria-expanded", "true");
+  ui.shotAtPickerBtn.setAttribute("aria-expanded", "true");
+  requestAnimationFrame(() => ui.shotAtPicker.scrollIntoView({ block: "nearest" }));
+}
+
+function closeDatePicker() {
+  datePickerState.open = false;
+  ui.shotAtPicker.hidden = true;
+  ui.shotAt.setAttribute("aria-expanded", "false");
+  ui.shotAtPickerBtn.setAttribute("aria-expanded", "false");
+}
+
+function commitDatePicker() {
+  const hour = Math.min(23, Math.max(0, Number(ui.shotAtHour.value) || 0));
+  const minute = Math.min(59, Math.max(0, Number(ui.shotAtMinute.value) || 0));
+  const wall = `${datePickerState.date}T${pad(hour)}:${pad(minute)}`;
+  setShotAtValue(wall);
+  closeDatePicker();
+  ui.shotAt.dispatchEvent(new Event("input", { bubbles: true }));
+  ui.shotAt.dispatchEvent(new Event("change", { bubbles: true }));
+  markFormDirty();
+}
+
+function setupDatePicker() {
+  ui.shotAt.addEventListener("click", () => openDatePicker());
+  ui.shotAt.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown") {
+      event.preventDefault();
+      openDatePicker();
+    }
+  });
+  ui.shotAtPickerBtn.addEventListener("click", () => openDatePicker());
+  ui.shotAtPrev.addEventListener("click", () => {
+    datePickerState.viewMonth -= 1;
+    if (datePickerState.viewMonth < 0) {
+      datePickerState.viewMonth = 11;
+      datePickerState.viewYear -= 1;
+    }
+    renderDatePicker();
+  });
+  ui.shotAtNext.addEventListener("click", () => {
+    datePickerState.viewMonth += 1;
+    if (datePickerState.viewMonth > 11) {
+      datePickerState.viewMonth = 0;
+      datePickerState.viewYear += 1;
+    }
+    renderDatePicker();
+  });
+  ui.shotAtDays.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-date]");
+    if (!button) return;
+    datePickerState.date = button.dataset.date;
+    renderDatePicker();
+  });
+  ui.shotAtHour.addEventListener("input", () => {
+    ui.shotAtHour.value = ui.shotAtHour.value.replace(/\D/g, "").slice(0, 2);
+    datePickerState.hour = Math.min(23, Number(ui.shotAtHour.value) || 0);
+  });
+  ui.shotAtMinute.addEventListener("input", () => {
+    ui.shotAtMinute.value = ui.shotAtMinute.value.replace(/\D/g, "").slice(0, 2);
+    datePickerState.minute = Math.min(59, Number(ui.shotAtMinute.value) || 0);
+  });
+  ui.shotAtNow.addEventListener("click", () => {
+    const now = new Date();
+    datePickerState.viewYear = now.getFullYear();
+    datePickerState.viewMonth = now.getMonth();
+    datePickerState.date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
+      now.getDate(),
+    )}`;
+    datePickerState.hour = now.getHours();
+    datePickerState.minute = now.getMinutes();
+    renderDatePicker();
+  });
+  ui.shotAtApply.addEventListener("click", commitDatePicker);
+  ui.shotAtCancel.addEventListener("click", () => {
+    closeDatePicker();
+    ui.shotAt.focus({ preventScroll: true });
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!datePickerState.open) return;
+    if (event.target.closest(".datetime-field")) return;
+    closeDatePicker();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && datePickerState.open) {
+      closeDatePicker();
+      ui.shotAt.focus({ preventScroll: true });
+    }
+  });
+}
+
 function setLiveryChoice(enabled, { focus = false } = {}) {
   state.formSpecialLivery = Boolean(enabled);
   for (const button of ui.liveryChoiceButtons) {
@@ -1658,8 +2095,14 @@ function setLiveryChoice(enabled, { focus = false } = {}) {
     button.setAttribute("aria-pressed", String(active));
   }
   ui.liveryNameField.hidden = !state.formSpecialLivery;
+  if (!state.formSpecialLivery) {
+    const config = comboState.configs.find((item) => item.key === "liveryName");
+    if (config) hideCombo(config);
+  }
   if (state.formSpecialLivery && focus) {
-    setTimeout(() => ui.liveryName.focus({ preventScroll: false }), 60);
+    setTimeout(() => {
+      if (!ui.liveryNameField.hidden) ui.liveryName.focus({ preventScroll: false });
+    }, 60);
   }
 }
 
@@ -1905,10 +2348,12 @@ function syncTimezoneControl() {
 }
 
 function applyFieldsToForm(fields) {
+  hideAllCombos();
+  if (datePickerState.open) closeDatePicker();
   ui.registration.value = fields.registration || "";
   ui.aircraftType.value = fields.aircraftType || "";
   ui.airlineCode.value = (fields.airlineCode || "").toUpperCase();
-  ui.shotAt.value = fields.shotAt || localDatetimeValue();
+  setShotAtValue(fields.shotAt || localDatetimeValue());
   ui.airport.value = fields.airport || "";
   ui.spotField.value = fields.spot || "";
   ui.device.value = fields.device || "";
@@ -1924,20 +2369,17 @@ function applyFieldsToForm(fields) {
 }
 
 function readFormFields() {
-  if (
-    state.formOffsetSource === "zone" &&
-    state.formShotTimezone &&
-    ui.shotAt.value
-  ) {
+  const shotAt = readShotAtValue();
+  if (state.formOffsetSource === "zone" && state.formShotTimezone && shotAt) {
     state.formShotOffset =
-      zoneOffsetForWallTime(ui.shotAt.value, state.formShotTimezone) ||
+      zoneOffsetForWallTime(shotAt, state.formShotTimezone) ||
       state.formShotOffset;
   }
   return {
     registration: ui.registration.value.trim().toUpperCase(),
     aircraftType: ui.aircraftType.value.trim(),
     airlineCode: ui.airlineCode.value.trim().toUpperCase().replace(/\s+/g, ""),
-    shotAt: ui.shotAt.value.trim(),
+    shotAt,
     shotOffset: state.formShotOffset,
     shotTimezone: state.formShotTimezone,
     offsetSource: state.formOffsetSource,
@@ -2013,7 +2455,7 @@ function removeBatchItem(index) {
   if (!state.batch.items.length) {
     resetBatchMode();
     ui.entryForm.reset();
-    ui.shotAt.value = localDatetimeValue();
+    setShotAtValue(localDatetimeValue());
     state.pendingPhoto = "";
     renderPhotoState();
     showToast("批量队列已清空", "info");
@@ -2264,7 +2706,7 @@ async function handleBatchFiles(fileList) {
   ui.entryForm.reset();
   ui.exifTimezone.value = timeZone;
   state.batch.timezone = timeZone;
-  ui.shotAt.value = localDatetimeValue();
+  setShotAtValue(localDatetimeValue());
   setLiveryChoice(false);
   clearFormErrors();
   ui.photoInput.value = "";
@@ -2305,6 +2747,8 @@ function openEntryDialog(entry = null) {
   resetBatchMode();
   clearFormErrors();
   hideAirlineSuggestions();
+  hideAllCombos();
+  if (datePickerState.open) closeDatePicker();
   ui.entryForm.reset();
   ui.exifTimezone.value = activeZone;
   state.batch.timezone = activeZone;
@@ -2323,7 +2767,7 @@ function openEntryDialog(entry = null) {
       airlineCodeForName(entry.airline) ||
       ""
     ).toUpperCase();
-    ui.shotAt.value = dateParts(entry.shotAt).iso;
+    setShotAtValue(dateParts(entry.shotAt).iso);
     ui.airport.value = entry.airport || "";
     ui.spotField.value = entry.spot || "";
     ui.device.value = entry.device || "";
@@ -2335,7 +2779,7 @@ function openEntryDialog(entry = null) {
     ui.entryDialogTitle.textContent = "编辑档案";
     ui.saveEntryText.textContent = "保存修改";
   } else {
-    ui.shotAt.value = localDatetimeValue();
+    setShotAtValue(localDatetimeValue());
     ui.entryEyebrow.innerHTML =
       '<span class="eyebrow-dot"></span> NEW SIGHTING';
     ui.entryDialogTitle.textContent = "记录新飞机";
@@ -2389,6 +2833,8 @@ async function requestCloseEntryDialog() {
   state.pendingPhoto = "";
   state.lastExif = null;
   hideAirlineSuggestions();
+  hideAllCombos();
+  if (datePickerState.open) closeDatePicker();
   resetBatchMode();
   const returnId = state.returnToDetailId;
   state.returnToDetailId = null;
@@ -2474,7 +2920,7 @@ function loadImage(file) {
 function applyExifToSingleForm(exif) {
   if (!exif) return;
   if (exif.date && !state.shotAtTouched) {
-    ui.shotAt.value = exif.date.wall;
+    setShotAtValue(exif.date.wall);
   }
   if (exif.device && !ui.device.value.trim()) ui.device.value = exif.device;
   if (exif.lens && !ui.lens.value.trim()) ui.lens.value = exif.lens;
@@ -2531,7 +2977,7 @@ async function saveEntry(event) {
   }
   clearFormErrors();
   const registration = ui.registration.value.trim().toUpperCase();
-  const shotAt = ui.shotAt.value.trim();
+  const shotAt = readShotAtValue();
   let invalid = false;
   if (!registration) {
     setFormError(ui.registration, ui.registrationError, "请填写飞机注册号");
@@ -3222,7 +3668,7 @@ function bindEvents() {
       ui.shotAtError.textContent = "";
       if (state.formOffsetSource === "zone" && state.formShotTimezone) {
         state.formShotOffset =
-          zoneOffsetForWallTime(ui.shotAt.value, state.formShotTimezone) ||
+          zoneOffsetForWallTime(readShotAtValue(), state.formShotTimezone) ||
           state.formShotOffset;
       }
     }
@@ -3231,7 +3677,7 @@ function bindEvents() {
 
   for (const button of ui.liveryChoiceButtons) {
     button.addEventListener("click", () => {
-      setLiveryChoice(button.dataset.liveryChoice === "yes", { focus: true });
+      setLiveryChoice(button.dataset.liveryChoice === "yes");
       markFormDirty();
     });
   }
@@ -3306,7 +3752,7 @@ function bindEvents() {
     state.formOffsetSource = "zone";
     state.formShotTimezone = ui.exifTimezone.value || DEFAULT_TIMEZONE;
     state.formShotOffset =
-      zoneOffsetForWallTime(ui.shotAt.value, state.formShotTimezone) ||
+      zoneOffsetForWallTime(readShotAtValue(), state.formShotTimezone) ||
       state.formShotOffset;
     ui.exifBanner.hidden = true;
     ui.shotAtHint.hidden = true;
@@ -3348,10 +3794,10 @@ function bindEvents() {
       state.formShotTimezone = value;
       state.formOffsetSource = "zone";
       state.formShotOffset =
-        zoneOffsetForWallTime(ui.shotAt.value, value) || state.formShotOffset;
+        zoneOffsetForWallTime(readShotAtValue(), value) || state.formShotOffset;
       if (state.lastExif && state.lastExif.offsetSource === "zone") {
         state.lastExif.offset =
-          zoneOffsetForWallTime(state.lastExif.date?.wall || ui.shotAt.value, value) ||
+          zoneOffsetForWallTime(state.lastExif.date?.wall || readShotAtValue(), value) ||
           state.lastExif.offset;
         state.lastExif.timezone = value;
         state.lastExif.zoneText = `${timezoneLabel(value)} ${state.lastExif.offset}`;

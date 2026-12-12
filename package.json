@@ -1,9 +1,9 @@
 {
   "name": "aerolog",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "private": true,
   "type": "module",
-  "description": "AEROLOG 航迹 · a local-first plane spotting archive with EXIF-assisted batch import and an optional self-hosted cloud vault.",
+  "description": "AEROLOG 航迹 · a local-first plane spotting archive with EXIF-assisted batch import, custom form controls, and an optional self-hosted cloud vault.",
   "scripts": {
     "start": "node server.mjs",
     "dev": "node server.mjs"

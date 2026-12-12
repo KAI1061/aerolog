@@ -425,21 +425,63 @@
                   只有所有照片的同一字段完全一致时才能批量修改；内容不同时字段会锁定，请到单张页面分别处理。
                 </p>
                 <div class="form-grid batch-fields">
-                  <label class="field field-wide">
-                    <span class="field-label">机场 <em>批量</em></span>
-                    <input class="input" id="batchAirport" type="text" placeholder="统一填写机场，例如 深圳宝安 · SZX" list="airportList" maxlength="120" />
+                  <div class="field field-wide combo-field" id="batchAirportField">
+                    <label class="field-label" for="batchAirport">机场 <em>批量</em></label>
+                    <input
+                      class="input"
+                      id="batchAirport"
+                      type="text"
+                      placeholder="统一填写机场，例如 深圳宝安 · SZX"
+                      autocomplete="off"
+                      maxlength="120"
+                      aria-autocomplete="list"
+                      aria-haspopup="listbox"
+                      aria-expanded="false"
+                      aria-controls="batchAirportSuggestList"
+                    />
+                    <div class="combo-suggest" id="batchAirportSuggest" hidden>
+                      <div class="combo-suggest-list" id="batchAirportSuggestList" role="listbox" aria-label="机场建议"></div>
+                    </div>
                     <span class="field-hint" id="batchAirportHint"></span>
-                  </label>
-                  <label class="field">
-                    <span class="field-label">机位 <em>批量</em></span>
-                    <input class="input" id="batchSpot" type="text" placeholder="统一填写机位" list="spotList" maxlength="160" />
+                  </div>
+                  <div class="field combo-field" id="batchSpotField">
+                    <label class="field-label" for="batchSpot">机位 <em>批量</em></label>
+                    <input
+                      class="input"
+                      id="batchSpot"
+                      type="text"
+                      placeholder="统一填写机位"
+                      autocomplete="off"
+                      maxlength="160"
+                      aria-autocomplete="list"
+                      aria-haspopup="listbox"
+                      aria-expanded="false"
+                      aria-controls="batchSpotSuggestList"
+                    />
+                    <div class="combo-suggest" id="batchSpotSuggest" hidden>
+                      <div class="combo-suggest-list" id="batchSpotSuggestList" role="listbox" aria-label="机位建议"></div>
+                    </div>
                     <span class="field-hint" id="batchSpotHint"></span>
-                  </label>
-                  <label class="field">
-                    <span class="field-label">拍摄设备 <em>批量</em></span>
-                    <input class="input" id="batchDevice" type="text" placeholder="统一填写设备" list="deviceList" maxlength="120" />
+                  </div>
+                  <div class="field combo-field" id="batchDeviceField">
+                    <label class="field-label" for="batchDevice">拍摄设备 <em>批量</em></label>
+                    <input
+                      class="input"
+                      id="batchDevice"
+                      type="text"
+                      placeholder="统一填写设备"
+                      autocomplete="off"
+                      maxlength="120"
+                      aria-autocomplete="list"
+                      aria-haspopup="listbox"
+                      aria-expanded="false"
+                      aria-controls="batchDeviceSuggestList"
+                    />
+                    <div class="combo-suggest" id="batchDeviceSuggest" hidden>
+                      <div class="combo-suggest-list" id="batchDeviceSuggestList" role="listbox" aria-label="设备建议"></div>
+                    </div>
                     <span class="field-hint" id="batchDeviceHint"></span>
-                  </label>
+                  </div>
                 </div>
                 <div class="batch-overview" id="batchOverview"></div>
               </section>
@@ -461,10 +503,25 @@
                   <span class="field-error" id="registrationError"></span>
                 </label>
 
-                <label class="field">
-                  <span class="field-label">机型</span>
-                  <input class="input" id="aircraftType" name="aircraftType" type="text" placeholder="Airbus A350-900" list="aircraftTypeList" maxlength="120" />
-                </label>
+                <div class="field combo-field">
+                  <label class="field-label" for="aircraftType">机型</label>
+                  <input
+                    class="input"
+                    id="aircraftType"
+                    name="aircraftType"
+                    type="text"
+                    placeholder="Airbus A350-900"
+                    autocomplete="off"
+                    maxlength="120"
+                    aria-autocomplete="list"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-controls="aircraftTypeSuggestList"
+                  />
+                  <div class="combo-suggest" id="aircraftTypeSuggest" hidden>
+                    <div class="combo-suggest-list" id="aircraftTypeSuggestList" role="listbox" aria-label="机型建议"></div>
+                  </div>
+                </div>
 
                 <div class="field" id="airlineField">
                   <label class="field-label" for="airlineCode">航司代码 <em>IATA</em></label>
@@ -495,27 +552,143 @@
                   </div>
                 </div>
 
-                <label class="field">
-                  <span class="field-label">拍摄时间 <em>必填</em></span>
-                  <input class="input" id="shotAt" name="shotAt" type="datetime-local" required />
+                <div class="field datetime-field">
+                  <label class="field-label" for="shotAt">拍摄时间 <em>必填</em></label>
+                  <div class="datetime-control">
+                    <input
+                      class="input"
+                      id="shotAt"
+                      name="shotAt"
+                      type="text"
+                      placeholder="2026-12-12 15:30"
+                      autocomplete="off"
+                      readonly
+                      aria-haspopup="dialog"
+                      aria-expanded="false"
+                      aria-controls="shotAtPicker"
+                    />
+                    <button
+                      class="datetime-trigger"
+                      id="shotAtPickerBtn"
+                      type="button"
+                      aria-label="打开拍摄时间选择器"
+                      aria-haspopup="dialog"
+                      aria-expanded="false"
+                      aria-controls="shotAtPicker"
+                    >
+                      <svg class="icon"><use href="#i-calendar" /></svg>
+                    </button>
+                  </div>
                   <span class="field-hint" id="shotAtHint" hidden></span>
                   <span class="field-error" id="shotAtError"></span>
-                </label>
 
-                <label class="field">
-                  <span class="field-label">机场</span>
-                  <input class="input" id="airport" name="airport" type="text" placeholder="上海虹桥 · SHA" list="airportList" maxlength="120" />
-                </label>
+                  <div
+                    class="datetime-picker"
+                    id="shotAtPicker"
+                    role="dialog"
+                    aria-label="选择拍摄时间"
+                    hidden
+                  >
+                    <div class="datetime-picker-head">
+                      <button class="datetime-arrow" id="shotAtPrev" type="button" aria-label="上个月">
+                        <svg class="icon"><use href="#i-chevron-left" /></svg>
+                      </button>
+                      <strong id="shotAtMonth"></strong>
+                      <button class="datetime-arrow" id="shotAtNext" type="button" aria-label="下个月">
+                        <svg class="icon"><use href="#i-chevron-right" /></svg>
+                      </button>
+                    </div>
+                    <div class="datetime-weekdays" aria-hidden="true">
+                      <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+                    </div>
+                    <div class="datetime-days" id="shotAtDays" role="grid" aria-label="日期"></div>
+                    <div class="datetime-time-row">
+                      <span class="datetime-time-label">时间</span>
+                      <input
+                        class="datetime-time-input"
+                        id="shotAtHour"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="2"
+                        aria-label="小时"
+                      />
+                      <span class="datetime-time-colon">:</span>
+                      <input
+                        class="datetime-time-input"
+                        id="shotAtMinute"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="2"
+                        aria-label="分钟"
+                      />
+                      <button class="datetime-now" id="shotAtNow" type="button">现在</button>
+                    </div>
+                    <div class="datetime-picker-actions">
+                      <button class="btn btn-ghost btn-sm" id="shotAtCancel" type="button">取消</button>
+                      <button class="btn btn-primary btn-sm" id="shotAtApply" type="button">确定</button>
+                    </div>
+                  </div>
+                </div>
 
-                <label class="field">
-                  <span class="field-label">机位</span>
-                  <input class="input" id="spot" name="spot" type="text" placeholder="T2 南侧围栏" list="spotList" maxlength="160" />
-                </label>
+                <div class="field combo-field">
+                  <label class="field-label" for="airport">机场</label>
+                  <input
+                    class="input"
+                    id="airport"
+                    name="airport"
+                    type="text"
+                    placeholder="上海虹桥 · SHA"
+                    autocomplete="off"
+                    maxlength="120"
+                    aria-autocomplete="list"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-controls="airportSuggestList"
+                  />
+                  <div class="combo-suggest" id="airportSuggest" hidden>
+                    <div class="combo-suggest-list" id="airportSuggestList" role="listbox" aria-label="机场建议"></div>
+                  </div>
+                </div>
 
-                <label class="field">
-                  <span class="field-label">拍摄设备</span>
-                  <input class="input" id="device" name="device" type="text" placeholder="Sony A7 IV / iPhone 16 Pro" list="deviceList" maxlength="120" />
-                </label>
+                <div class="field combo-field">
+                  <label class="field-label" for="spot">机位</label>
+                  <input
+                    class="input"
+                    id="spot"
+                    name="spot"
+                    type="text"
+                    placeholder="T2 南侧围栏"
+                    autocomplete="off"
+                    maxlength="160"
+                    aria-autocomplete="list"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-controls="spotSuggestList"
+                  />
+                  <div class="combo-suggest" id="spotSuggest" hidden>
+                    <div class="combo-suggest-list" id="spotSuggestList" role="listbox" aria-label="机位建议"></div>
+                  </div>
+                </div>
+
+                <div class="field combo-field">
+                  <label class="field-label" for="device">拍摄设备</label>
+                  <input
+                    class="input"
+                    id="device"
+                    name="device"
+                    type="text"
+                    placeholder="Sony A7 IV / iPhone 16 Pro"
+                    autocomplete="off"
+                    maxlength="120"
+                    aria-autocomplete="list"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-controls="deviceSuggestList"
+                  />
+                  <div class="combo-suggest" id="deviceSuggest" hidden>
+                    <div class="combo-suggest-list" id="deviceSuggestList" role="listbox" aria-label="设备建议"></div>
+                  </div>
+                </div>
 
                 <label class="field">
                   <span class="field-label">镜头 / 焦距</span>
@@ -530,31 +703,32 @@
                   </div>
                 </div>
 
-                <label class="field field-wide livery-name-field" id="liveryNameField" hidden>
-                  <span class="field-label">彩绘名称 <em>选填</em></span>
+                <div class="field field-wide combo-field livery-name-field" id="liveryNameField" hidden>
+                  <label class="field-label" for="liveryName">彩绘名称 <em>选填</em></label>
                   <input
                     class="input"
                     id="liveryName"
                     name="liveryName"
                     type="text"
                     placeholder="例如：Hello Kitty 彩绘 / 星空联盟号"
-                    list="liveryNameList"
+                    autocomplete="off"
                     maxlength="120"
+                    aria-autocomplete="list"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-controls="liveryNameSuggestList"
                   />
+                  <div class="combo-suggest" id="liveryNameSuggest" hidden>
+                    <div class="combo-suggest-list" id="liveryNameSuggestList" role="listbox" aria-label="彩绘名称建议"></div>
+                  </div>
                   <span class="field-hint">开启彩绘后填写，用于在档案库中快速识别</span>
-                </label>
+                </div>
 
                 <label class="field field-wide">
                   <span class="field-label">备注</span>
                   <textarea class="input textarea" id="notes" name="notes" rows="3" placeholder="天气、光线、当时的心情，或任何值得记住的细节…" maxlength="2000"></textarea>
                 </label>
               </div>
-
-              <datalist id="aircraftTypeList"></datalist>
-              <datalist id="liveryNameList"></datalist>
-              <datalist id="airportList"></datalist>
-              <datalist id="spotList"></datalist>
-              <datalist id="deviceList"></datalist>
             </div>
 
             <footer class="form-footer">

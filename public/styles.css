@@ -2364,6 +2364,255 @@ dialog[open] {
   white-space: nowrap;
 }
 
+.airline-suggestion-tag {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 5px;
+  border: 1px solid rgba(233, 195, 125, 0.22);
+  border-radius: 999px;
+  color: #e9c37d;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+}
+
+.combo-suggest {
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: #0b0f0c;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.28);
+}
+
+.combo-suggest-list {
+  max-height: 188px;
+  overflow-y: auto;
+  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-width: thin;
+}
+
+.combo-suggestion {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+  transition: background 0.16s var(--ease);
+}
+
+.combo-suggestion:last-child {
+  border-bottom: 0;
+}
+
+.combo-suggestion:hover,
+.combo-suggestion.is-active {
+  background: rgba(214, 255, 102, 0.075);
+}
+
+.combo-suggestion-value {
+  overflow: hidden;
+  color: var(--muted-strong);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.datetime-control {
+  display: flex;
+  gap: 6px;
+}
+
+.datetime-control .input {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.datetime-trigger {
+  display: grid;
+  width: 45px;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #0a0d0b;
+  color: var(--muted);
+  transition:
+    border-color 0.2s var(--ease),
+    color 0.2s var(--ease),
+    background 0.2s var(--ease);
+}
+
+.datetime-trigger:hover {
+  border-color: var(--line-strong);
+  color: var(--accent);
+}
+
+.datetime-trigger:focus-visible,
+.datetime-arrow:focus-visible,
+.datetime-now:focus-visible,
+.datetime-day:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.datetime-picker {
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: #0b0f0c;
+  box-shadow: 0 18px 38px rgba(0, 0, 0, 0.34);
+}
+
+.datetime-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.datetime-picker-head strong {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.datetime-arrow {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--muted);
+}
+
+.datetime-arrow:hover {
+  border-color: var(--line-strong);
+  color: var(--accent);
+}
+
+.datetime-weekdays,
+.datetime-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.datetime-weekdays {
+  margin-bottom: 4px;
+}
+
+.datetime-weekdays span {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  text-align: center;
+}
+
+.datetime-day {
+  display: grid;
+  height: 30px;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--muted-strong);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  transition:
+    background 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+
+.datetime-day:hover {
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--ink);
+}
+
+.datetime-day.is-outside {
+  color: #465045;
+}
+
+.datetime-day.is-today {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(214, 255, 102, 0.35);
+}
+
+.datetime-day.is-selected {
+  background: var(--accent);
+  color: #11160b;
+  box-shadow: none;
+  font-weight: 600;
+}
+
+.datetime-day.is-empty {
+  visibility: hidden;
+}
+
+.datetime-time-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.datetime-time-label {
+  margin-right: 2px;
+  color: var(--faint);
+  font-size: 9px;
+}
+
+.datetime-time-input {
+  width: 40px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  outline: 0;
+  background: #0a0d0b;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: center;
+}
+
+.datetime-time-input:focus {
+  border-color: rgba(214, 255, 102, 0.52);
+}
+
+.datetime-time-colon {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.datetime-now {
+  margin-left: auto;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.datetime-now:hover {
+  border-color: var(--line-strong);
+  color: var(--accent);
+}
+
+.datetime-picker-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 .livery-choice {
   display: flex;
   height: 45px;
@@ -2411,15 +2660,6 @@ dialog[open] {
   padding: 11px 12px;
   line-height: 1.65;
   resize: vertical;
-}
-
-input[type="datetime-local"] {
-  color-scheme: dark;
-}
-
-input[type="datetime-local"]::-webkit-calendar-picker-indicator {
-  opacity: 0.5;
-  cursor: pointer;
 }
 
 .form-footer {
@@ -4993,6 +5233,31 @@ body[data-mode="cloud"] .mode-card[data-mode="cloud"].is-active .mode-check {
 
   .exif-banner {
     margin-bottom: 15px;
+    font-size: 9.5px;
+  }
+
+  .combo-suggest-list {
+    max-height: 162px;
+  }
+
+  .combo-suggestion {
+    padding: 8px 10px;
+  }
+
+  .combo-suggestion-value {
+    font-size: 11px;
+  }
+
+  .datetime-trigger {
+    width: 42px;
+  }
+
+  .datetime-picker {
+    padding: 10px;
+  }
+
+  .datetime-day {
+    height: 28px;
     font-size: 9.5px;
   }
 }
