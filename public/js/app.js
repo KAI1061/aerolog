@@ -6,15 +6,22 @@ import {
 } from "./airlines.js";
 import { parse as parseExif } from "../vendor/exifr.esm.mjs";
 import { AIRCRAFT_TYPES } from "./catalog.js";
+import {
+  MAX_IMPORT_ENTRIES,
+  MAX_UNZIPPED_BYTES,
+  MAX_ZIP_BYTES,
+  createBackupZip,
+  extensionForMime,
+  mimeForName,
+  readBackupZip,
+} from "./backup.js";
 
 /* =========================================================
    AEROLOG · client
-   Local vault: IndexedDB (photos included).
-   Cloud vault: self-hosted JSON API + uploaded image files.
+   Local vault: IndexedDB entries + binary photo Blobs.
    ========================================================= */
 
 const PREFS = {
-  mode: "aerolog.mode.v1",
   view: "aerolog.view.v1",
   sort: "aerolog.sort.v1",
   timezone: "aerolog.exifTimezone.v1",
@@ -52,10 +59,11 @@ const EXIF_PICK = [
 ];
 
 const DB_NAME = "aerolog-vault";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const ENTRY_STORE = "entries";
+const PHOTO_STORE = "photos";
 const META_STORE = "meta";
-const SAMPLE_VERSION = 2;
+const SAMPLE_VERSION = 3;
 
 const CHART_COLORS = [
   "#d6ff66",
@@ -68,11 +76,8 @@ const CHART_COLORS = [
 ];
 
 const state = {
-  mode: "local",
   entries: [],
   visible: [],
-  cloudAvailable: false,
-  cloudCount: 0,
   query: "",
   spot: "",
   onlyLivery: false,
@@ -83,6 +88,9 @@ const state = {
   airlineActiveIndex: -1,
   editingId: null,
   pendingPhoto: "",
+  pendingPhotoBlob: null,
+  pendingPhotoSize: 0,
+  pendingPhotoMime: "",
   formSpecialLivery: false,
   formDirty: false,
   formShotOffset: "",
@@ -102,6 +110,7 @@ const state = {
   photoProcessing: false,
   saving: false,
   busy: false,
+  backupMessage: "",
   detailId: null,
   detailList: [],
   detailIndex: 0,
@@ -112,6 +121,7 @@ const state = {
 
 const ui = {};
 let dbPromise = null;
+const runtimePhotoUrls = new Set();
 
 /* ---------- Tiny helpers ---------- */
 
@@ -386,14 +396,17 @@ async function readPhotoExif(file, timeZone) {
 function safePhoto(value) {
   if (typeof value !== "string") return "";
   const photo = value.trim();
-  if (photo.startsWith("data:image/") || photo.startsWith("blob:")) return photo;
+  if (
+    photo.startsWith("data:image/") ||
+    photo.startsWith("blob:") ||
+    photo.startsWith("idb:")
+  ) {
+    return photo;
+  }
   if (photo.startsWith("./assets/")) return photo.slice(2);
   if (photo.startsWith("assets/")) return photo;
   // Older backups may still contain root-absolute demo asset URLs.
   if (photo.startsWith("/assets/")) return photo.slice(1);
-  if (photo.startsWith("./uploads/")) return photo.slice(1);
-  if (photo.startsWith("uploads/")) return photo;
-  if (photo.startsWith("/uploads/")) return photo;
   return "";
 }
 
@@ -455,6 +468,11 @@ function sanitizeEntry(input) {
     specialLivery,
     liveryName: specialLivery ? liveryName : "",
     photo: typeof input.photo === "string" ? input.photo : "",
+    photoId: cleanText(input.photoId, 100),
+    photoSize: Number.isFinite(Number(input.photoSize)) && Number(input.photoSize) > 0
+      ? Math.round(Number(input.photoSize))
+      : 0,
+    photoMime: cleanText(input.photoMime, 80),
     demo: Boolean(input.demo),
     createdAt: cleanText(input.createdAt, 40) || now,
     updatedAt: cleanText(input.updatedAt, 40) || now,
@@ -491,7 +509,9 @@ function sortEntries(entries, mode) {
 
 function byteSizeOf(entries) {
   try {
-    return new Blob([JSON.stringify(entries)]).size;
+    const bytes = new Blob([JSON.stringify(entries)]).size;
+    const photos = entries.reduce((sum, entry) => sum + (Number(entry.photoSize) || 0), 0);
+    return bytes + photos;
   } catch {
     return 0;
   }
@@ -505,7 +525,7 @@ function openDb() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
     if (!("indexedDB" in window)) {
-      reject(new Error("当前浏览器不支持本地数据库，请改用云端模式。"));
+      reject(new Error("当前浏览器不支持本地档案存储，请换用现代浏览器。"));
       return;
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION);
@@ -517,6 +537,9 @@ function openDb() {
       }
       if (!db.objectStoreNames.contains(META_STORE)) {
         db.createObjectStore(META_STORE);
+      }
+      if (!db.objectStoreNames.contains(PHOTO_STORE)) {
+        db.createObjectStore(PHOTO_STORE);
       }
     };
     request.onsuccess = () => {
@@ -530,6 +553,120 @@ function openDb() {
       reject(new Error("本地数据库被其他窗口占用，请关闭其他页面后重试。"));
   });
   return dbPromise;
+}
+
+function makeRuntimePhotoUrl(blob) {
+  const url = URL.createObjectURL(blob);
+  runtimePhotoUrls.add(url);
+  return url;
+}
+
+function releaseRuntimePhotoUrls() {
+  for (const url of runtimePhotoUrls) URL.revokeObjectURL(url);
+  runtimePhotoUrls.clear();
+}
+
+function releaseRuntimePhotoUrl(url) {
+  if (!url || !url.startsWith("blob:") || !runtimePhotoUrls.has(url)) return;
+  URL.revokeObjectURL(url);
+  runtimePhotoUrls.delete(url);
+}
+
+function dataUrlToBlob(dataUrl) {
+  const [header, encoded] = String(dataUrl).split(",");
+  const mime = header.match(/^data:([^;]+)/)?.[1] || "image/jpeg";
+  const binary = atob(encoded || "");
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+function storageEntry(entry) {
+  const photo = entry.photoId
+    ? `idb:${entry.photoId}`
+    : safePhoto(entry.photo).startsWith("blob:")
+      ? ""
+      : safePhoto(entry.photo);
+  return {
+    ...entry,
+    photo,
+    photoId: entry.photoId || "",
+    photoSize: Number(entry.photoSize) || 0,
+    photoMime: entry.photoMime || "",
+  };
+}
+
+async function idbPhotoGet(id) {
+  if (!id) return null;
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(PHOTO_STORE, "readonly");
+    const request = tx.objectStore(PHOTO_STORE).get(id);
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => reject(request.error || new Error("读取本地照片失败"));
+  });
+}
+
+async function idbPhotoPut(record) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(PHOTO_STORE, "readwrite");
+    tx.objectStore(PHOTO_STORE).put(record, record.id);
+    tx.oncomplete = () => resolve(record);
+    tx.onerror = () => reject(tx.error || new Error("保存本地照片失败"));
+    tx.onabort = () => reject(tx.error || new Error("保存本地照片被中止"));
+  });
+}
+
+async function idbPhotoDelete(id) {
+  if (!id) return;
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(PHOTO_STORE, "readwrite");
+    tx.objectStore(PHOTO_STORE).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error("清理本地照片失败"));
+  });
+}
+
+async function idbPhotoGetAll() {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(PHOTO_STORE, "readonly");
+    const request = tx.objectStore(PHOTO_STORE).getAll();
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error || new Error("读取本地照片失败"));
+  });
+}
+
+async function hydrateLocalEntry(raw) {
+  const entry = sanitizeEntry(raw);
+  if (!entry) return null;
+  if (entry.photoId) {
+    const record = await idbPhotoGet(entry.photoId);
+    if (record?.blob) {
+      entry.photo = makeRuntimePhotoUrl(record.blob);
+      entry.photoSize = record.size || record.blob.size || entry.photoSize;
+      entry.photoMime = record.mime || record.blob.type || entry.photoMime;
+    } else {
+      entry.photo = "";
+      entry.photoSize = 0;
+    }
+  } else if (entry.photo.startsWith("idb:")) {
+    entry.photoId = entry.photo.slice(4);
+    entry.photo = "";
+    return hydrateLocalEntry(entry);
+  }
+  return entry;
+}
+
+async function hydrateLocalEntries(rawEntries) {
+  const out = [];
+  for (const raw of rawEntries) {
+    const entry = await hydrateLocalEntry(raw);
+    if (entry) out.push(entry);
+  }
+  return out;
 }
 
 async function idbGetAll() {
@@ -546,7 +683,7 @@ async function idbPut(entry) {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(ENTRY_STORE, "readwrite");
-    tx.objectStore(ENTRY_STORE).put(entry);
+    tx.objectStore(ENTRY_STORE).put(storageEntry(entry));
     tx.oncomplete = () => resolve(entry);
     tx.onerror = () => reject(tx.error || new Error("写入本地档案失败"));
     tx.onabort = () => reject(tx.error || new Error("写入本地档案被中止"));
@@ -563,11 +700,24 @@ async function idbDelete(id) {
   });
 }
 
+async function idbDeleteEntry(entry) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([ENTRY_STORE, PHOTO_STORE], "readwrite");
+    tx.objectStore(ENTRY_STORE).delete(entry.id);
+    if (entry.photoId) tx.objectStore(PHOTO_STORE).delete(entry.photoId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error("删除本地档案失败"));
+    tx.onabort = () => reject(tx.error || new Error("删除本地档案被中止"));
+  });
+}
+
 async function idbClear() {
   const db = await openDb();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(ENTRY_STORE, "readwrite");
+    const tx = db.transaction([ENTRY_STORE, PHOTO_STORE], "readwrite");
     tx.objectStore(ENTRY_STORE).clear();
+    tx.objectStore(PHOTO_STORE).clear();
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error || new Error("清空本地档案失败"));
   });
@@ -575,11 +725,18 @@ async function idbClear() {
 
 async function idbReplaceAll(entries) {
   const db = await openDb();
+  const existing = await idbGetAll();
+  const oldPhotoIds = existing.map((entry) => entry.photoId).filter(Boolean);
+  const newPhotoIds = new Set(entries.map((entry) => entry.photoId).filter(Boolean));
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(ENTRY_STORE, "readwrite");
+    const tx = db.transaction([ENTRY_STORE, PHOTO_STORE], "readwrite");
     const store = tx.objectStore(ENTRY_STORE);
     store.clear();
-    for (const entry of entries) store.put(entry);
+    for (const entry of entries) store.put(storageEntry(entry));
+    const photos = tx.objectStore(PHOTO_STORE);
+    for (const id of oldPhotoIds) {
+      if (!newPhotoIds.has(id)) photos.delete(id);
+    }
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error || new Error("写入本地档案失败"));
     tx.onabort = () => reject(tx.error || new Error("写入本地档案被中止"));
@@ -631,7 +788,36 @@ async function localList() {
       await idbSetMeta("sampleVersion", SAMPLE_VERSION);
     }
   }
-  return entries.map(sanitizeEntry).filter(Boolean);
+  let migrated = false;
+  for (const entry of entries) {
+    if (
+      typeof entry.photo === "string" &&
+      entry.photo.startsWith("data:image/") &&
+      !entry.photoId
+    ) {
+      try {
+        const blob = dataUrlToBlob(entry.photo);
+        const photoId = uid();
+        await idbPhotoPut({
+          id: photoId,
+          blob,
+          mime: blob.type || "image/jpeg",
+          size: blob.size,
+        });
+        await idbPut({
+          ...entry,
+          photoId,
+          photoSize: blob.size,
+          photoMime: blob.type || "image/jpeg",
+        });
+        migrated = true;
+      } catch {
+        /* preserve the entry even if an old embedded photo cannot be decoded */
+      }
+    }
+  }
+  if (migrated) entries = await idbGetAll();
+  return hydrateLocalEntries(entries);
 }
 
 async function localRaw() {
@@ -643,112 +829,6 @@ function friendlyStorageError(error) {
     return new Error("本地空间不足。请导出备份，或减少照片数量后重试。");
   }
   return error instanceof Error ? error : new Error(String(error));
-}
-
-/* ---------- Cloud API ---------- */
-
-async function apiRequest(path, options = {}) {
-  const response = await fetch(path, {
-    cache: "no-store",
-    ...options,
-    headers: {
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(options.headers || {}),
-    },
-  });
-  const raw = await response.text();
-  let payload = null;
-  if (raw) {
-    try {
-      payload = JSON.parse(raw);
-    } catch {
-      payload = null;
-    }
-  }
-  if (!response.ok) {
-    throw new Error(payload?.error || `请求失败（${response.status}）`);
-  }
-  return payload;
-}
-
-async function cloudList() {
-  const payload = await apiRequest("/api/entries");
-  const entries = Array.isArray(payload?.entries) ? payload.entries : [];
-  state.cloudCount = entries.length;
-  return entries.map(sanitizeEntry).filter(Boolean);
-}
-
-async function cloudCreate(entry) {
-  const payload = await apiRequest("/api/entries", {
-    method: "POST",
-    body: JSON.stringify(entry),
-  });
-  if (!payload?.entry) throw new Error("云端没有返回档案数据");
-  return sanitizeEntry(payload.entry) || entry;
-}
-
-async function cloudUpdate(entry) {
-  const payload = await apiRequest(`/api/entries/${encodeURIComponent(entry.id)}`, {
-    method: "PUT",
-    body: JSON.stringify(entry),
-  });
-  if (!payload?.entry) throw new Error("云端没有返回档案数据");
-  return sanitizeEntry(payload.entry) || entry;
-}
-
-async function cloudDelete(id) {
-  await apiRequest(`/api/entries/${encodeURIComponent(id)}`, { method: "DELETE" });
-}
-
-async function cloudClear() {
-  await apiRequest("/api/entries?confirm=all", { method: "DELETE" });
-}
-
-async function cloudUploadPhoto(dataUrl) {
-  const payload = await apiRequest("/api/uploads", {
-    method: "POST",
-    body: JSON.stringify({ dataUrl }),
-  });
-  if (!payload?.url) throw new Error("照片上传失败");
-  return payload.url;
-}
-
-async function checkCloudHealth({ announce = false } = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4200);
-  if (ui.cloudStatusText) {
-    ui.cloudStatus.classList.remove("is-online", "is-offline");
-    ui.cloudStatusText.textContent = "正在检测云端服务…";
-  }
-  try {
-    const response = await fetch("/api/health", {
-      cache: "no-store",
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error("offline");
-    const payload = await response.json();
-    state.cloudAvailable = Boolean(payload?.ok);
-    state.cloudCount = Number(payload?.entries) || 0;
-    if (announce) {
-      showToast(
-        state.cloudAvailable
-          ? `云端服务已连接 · ${state.cloudCount} 条记录`
-          : "云端服务未连接，本地模式仍可使用",
-        state.cloudAvailable ? "success" : "error",
-      );
-    }
-  } catch {
-    state.cloudAvailable = false;
-    if (announce) showToast("云端服务未连接，本地模式仍可使用", "error");
-  } finally {
-    clearTimeout(timer);
-    updateCloudStatus();
-  }
-  return state.cloudAvailable;
-}
-
-async function loadModeEntries(mode) {
-  return mode === "cloud" ? cloudList() : localList();
 }
 
 /* ---------- Boot ---------- */
@@ -768,31 +848,11 @@ async function init() {
   ui.sortSelect.value = state.sort;
   applyView();
 
-  await checkCloudHealth();
-  const preferredMode = readPref(PREFS.mode) === "cloud" ? "cloud" : "local";
-  const initialMode = preferredMode === "cloud" && state.cloudAvailable ? "cloud" : "local";
-  if (preferredMode === "cloud" && !state.cloudAvailable) {
-    showToast("云端服务暂时离线，已打开本地档案", "error");
-  }
-  state.mode = initialMode;
-  writePref(PREFS.mode, state.mode);
-
   try {
-    state.entries = await loadModeEntries(state.mode);
+    state.entries = await localList();
   } catch (error) {
-    if (state.mode === "cloud") {
-      state.mode = "local";
-      try {
-        state.entries = await loadModeEntries("local");
-        showToast("云端读取失败，已打开本地档案", "error");
-      } catch (localError) {
-        state.entries = [];
-        showToast(localError.message || "读取本地档案失败", "error");
-      }
-    } else {
-      state.entries = [];
-      showToast(error.message || "读取档案失败", "error");
-    }
+    state.entries = [];
+    showToast(error.message || "读取档案失败", "error");
   }
 
   syncStorageUI();
@@ -959,27 +1019,29 @@ function cacheDom() {
   ui.detailScroll = ui.detailDialog.querySelector(".detail-scroll");
   ui.prevEntryBtn = $("prevEntryBtn");
   ui.nextEntryBtn = $("nextEntryBtn");
-  ui.openOriginalBtn = $("openOriginalBtn");
   ui.editEntryBtn = $("editEntryBtn");
   ui.deleteEntryBtn = $("deleteEntryBtn");
   ui.detailClose = ui.detailDialog.querySelector(".detail-close");
 
   ui.dataDialog = $("dataDialog");
-  ui.dataCurrentLabel = $("dataCurrentLabel");
-  ui.cloudStatus = $("cloudStatus");
-  ui.cloudStatusText = $("cloudStatusText");
-  ui.refreshCloudBtn = $("refreshCloudBtn");
   ui.dataEntryCount = $("dataEntryCount");
   ui.dataPhotoCount = $("dataPhotoCount");
   ui.dataSize = $("dataSize");
-  ui.transferBtn = $("transferBtn");
-  ui.transferTitle = $("transferTitle");
-  ui.transferCopy = $("transferCopy");
   ui.exportBtn = $("exportBtn");
+  ui.exportRangeBtn = $("exportRangeBtn");
+  ui.exportJsonBtn = $("exportJsonBtn");
   ui.importBtn = $("importBtn");
   ui.refreshDataBtn = $("refreshDataBtn");
   ui.removeDemoBtn = $("removeDemoBtn");
   ui.clearAllBtn = $("clearAllBtn");
+  ui.backupProgress = $("backupProgress");
+  ui.backupProgressText = $("backupProgressText");
+  ui.exportRangeDialog = $("exportRangeDialog");
+  ui.exportRangeFrom = $("exportRangeFrom");
+  ui.exportRangeTo = $("exportRangeTo");
+  ui.exportRangeError = $("exportRangeError");
+  ui.exportRangeCancel = $("exportRangeCancel");
+  ui.exportRangeConfirm = $("exportRangeConfirm");
 
   ui.confirmDialog = $("confirmDialog");
   ui.confirmTitle = $("confirmTitle");
@@ -998,19 +1060,11 @@ function cacheDom() {
 /* ---------- Rendering ---------- */
 
 function syncStorageUI() {
-  document.body.dataset.mode = state.mode;
-  const cloud = state.mode === "cloud";
-  ui.storagePillText.textContent = cloud ? "云端存储" : "本地存储";
-  ui.storagePill.title = cloud
-    ? "档案保存在服务端，可切换为本地模式"
-    : "档案保存在此浏览器，可切换为云端模式";
-  ui.formStorageText.textContent = cloud ? "云端服务" : "本地浏览器";
-  ui.footerStorage.textContent = cloud ? "CLOUD ARCHIVE" : "LOCAL ARCHIVE";
-  for (const card of ui.dataDialog.querySelectorAll("[data-mode]")) {
-    const active = card.dataset.mode === state.mode;
-    card.classList.toggle("is-active", active);
-    card.setAttribute("aria-pressed", String(active));
-  }
+  document.body.dataset.mode = "local";
+  ui.storagePillText.textContent = "本地存储";
+  ui.storagePill.title = "档案与照片保存在此浏览器，可导出 ZIP 备份";
+  ui.formStorageText.textContent = "本地浏览器";
+  ui.footerStorage.textContent = "LOCAL ARCHIVE";
 }
 
 function renderAll() {
@@ -1268,57 +1322,23 @@ function setView(view) {
 
 /* ---------- Data panel rendering ---------- */
 
-function updateCloudStatus() {
-  if (!ui.cloudStatus) return;
-  ui.cloudStatus.classList.toggle("is-online", state.cloudAvailable);
-  ui.cloudStatus.classList.toggle("is-offline", !state.cloudAvailable);
-  ui.cloudStatusText.textContent = state.cloudAvailable
-    ? `云端服务已连接 · ${state.cloudCount} 条记录`
-    : "云端服务未连接，本地模式仍可使用";
-  const cloudCard = ui.dataDialog.querySelector('[data-mode="cloud"]');
-  if (cloudCard) {
-    cloudCard.disabled = !state.cloudAvailable || state.busy;
-    cloudCard.title = state.cloudAvailable ? "" : "启动 server.mjs 后可用";
-  }
-}
-
 function renderDataPanel() {
   const total = state.entries.length;
   const photos = state.entries.filter((entry) => Boolean(safePhoto(entry.photo))).length;
   const demos = state.entries.filter((entry) => entry.demo).length;
   const bytes = byteSizeOf(state.entries);
-  const cloud = state.mode === "cloud";
-
-  ui.dataCurrentLabel.textContent = `当前：${cloud ? "云端" : "本地"}`;
   ui.dataEntryCount.textContent = String(total);
   ui.dataPhotoCount.textContent = String(photos);
   ui.dataSize.textContent = formatBytes(bytes);
-  const sizeLabel = ui.dataSize.previousElementSibling;
-  if (sizeLabel) sizeLabel.textContent = "档案体积";
-  ui.transferTitle.textContent = cloud ? "下载到本机" : "同步到云端";
-  ui.transferCopy.textContent = cloud
-    ? "把云端档案复制到本地浏览器"
-    : "把本机档案合并到云端服务";
-  ui.transferBtn.disabled =
-    state.busy || !state.cloudAvailable || total === 0;
-  ui.transferBtn.title = state.cloudAvailable ? "" : "云端服务未连接";
   ui.removeDemoBtn.disabled = state.busy || demos === 0;
   ui.clearAllBtn.disabled = state.busy || total === 0;
-  ui.refreshCloudBtn.disabled = state.busy;
   ui.refreshDataBtn.disabled = state.busy;
   ui.exportBtn.disabled = state.busy || total === 0;
+  ui.exportRangeBtn.disabled = state.busy || total === 0;
+  ui.exportJsonBtn.disabled = state.busy || total === 0;
   ui.importBtn.disabled = state.busy;
-  updateCloudStatus();
-  for (const card of ui.dataDialog.querySelectorAll("[data-mode]")) {
-    const active = card.dataset.mode === state.mode;
-    card.classList.toggle("is-active", active);
-    card.setAttribute("aria-pressed", String(active));
-    if (card.dataset.mode === "cloud") {
-      card.disabled = state.busy || !state.cloudAvailable;
-    } else {
-      card.disabled = state.busy;
-    }
-  }
+  ui.backupProgress.hidden = !state.busy || !state.backupMessage;
+  ui.backupProgressText.textContent = state.backupMessage;
 }
 
 /* ---------- Flight distribution ---------- */
@@ -1583,7 +1603,7 @@ function renderPhotoState(info = "") {
     ui.photoPreview.removeAttribute("src");
   }
   ui.photoFileInfo.textContent = hasPhoto
-    ? info || (state.pendingPhoto.startsWith("data:") ? "已选择照片" : "现有照片")
+    ? info || (state.pendingPhotoBlob ? "已选择照片" : "现有照片")
     : "未选择照片";
 }
 
@@ -2402,6 +2422,9 @@ function renderBatchItemView() {
   ui.entryFormGrid.hidden = false;
   applyFieldsToForm(item.fields);
   state.pendingPhoto = item.photo;
+  state.pendingPhotoBlob = null;
+  state.pendingPhotoSize = 0;
+  state.pendingPhotoMime = "";
   renderPhotoState(itemPhotoInfo(item));
   ui.removePhoto.hidden = true;
   ui.photoChange.hidden = true;
@@ -2435,6 +2458,8 @@ function navigateBatch(delta) {
 
 function removeBatchItem(index) {
   if (!state.batch.active || state.batch.processing) return;
+  const removed = state.batch.items[index];
+  if (removed?.photo) releaseRuntimePhotoUrl(removed.photo);
   state.batch.items.splice(index, 1);
   if (state.batch.index >= state.batch.items.length) {
     state.batch.index = Math.max(-1, state.batch.items.length - 1);
@@ -2444,6 +2469,9 @@ function removeBatchItem(index) {
     ui.entryForm.reset();
     setShotAtValue(localDatetimeValue());
     state.pendingPhoto = "";
+    state.pendingPhotoBlob = null;
+    state.pendingPhotoSize = 0;
+    state.pendingPhotoMime = "";
     renderPhotoState();
     showToast("批量队列已清空", "info");
     return;
@@ -2465,8 +2493,10 @@ async function processBatchItems() {
       item.exif = exif;
       item.fields = blankBatchFields(exif, timeZone);
       const result = await compressImage(item.file);
-      item.photo = result.dataUrl;
-      item.bytes = result.approxBytes;
+      item.photoBlob = result.blob;
+      item.photo = makeRuntimePhotoUrl(result.blob);
+      item.bytes = result.bytes;
+      item.mime = result.mime;
       item.width = result.width;
       item.height = result.height;
     } catch (error) {
@@ -2530,7 +2560,7 @@ function buildBatchEntry(item) {
   return sanitizeEntry({
     ...fields,
     airline,
-    photo: item.photo,
+    photo: "",
     id: uid(),
     demo: false,
     createdAt: now,
@@ -2567,6 +2597,12 @@ async function saveBatchEntries(event) {
   event.preventDefault();
   if (state.batch.processing || state.saving) return;
   if (!validateBatchItems()) return;
+  const broken = state.batch.items.findIndex((item) => item.error || !item.photoBlob);
+  if (broken >= 0) {
+    goToBatchItem(broken);
+    showToast(`第 ${broken + 1} 张照片处理失败，请移除后重试`, "error");
+    return;
+  }
 
   const total = state.batch.items.length;
   const saved = [];
@@ -2577,28 +2613,29 @@ async function saveBatchEntries(event) {
   try {
     for (let index = 0; index < state.batch.items.length; index += 1) {
       const item = state.batch.items[index];
-      ui.saveEntryText.textContent =
-        state.mode === "cloud" && item.photo?.startsWith("data:")
-          ? `上传 ${index + 1} / ${total}`
-          : `保存 ${index + 1} / ${total}`;
-      let photo = item.photo;
-      if (state.mode === "cloud" && photo.startsWith("data:")) {
-        photo = await cloudUploadPhoto(photo);
-      }
+      ui.saveEntryText.textContent = `保存 ${index + 1} / ${total}`;
+      const photoId = uid();
+      const blob = item.photoBlob;
+      await idbPhotoPut({
+        id: photoId,
+        blob,
+        mime: blob.type || item.mime || "image/webp",
+        size: blob.size,
+      }).catch((error) => {
+        throw friendlyStorageError(error);
+      });
       const candidate = sanitizeEntry({
         ...buildBatchEntry(item),
-        photo,
+        photo: `idb:${photoId}`,
+        photoId,
+        photoSize: blob.size,
+        photoMime: blob.type || item.mime || "image/webp",
       });
       if (!candidate) throw new Error("档案信息不完整，请检查后重试。");
-      let entry;
-      if (state.mode === "local") {
-        entry = await idbPut(candidate).catch((error) => {
-          throw friendlyStorageError(error);
-        });
-      } else {
-        entry = await cloudCreate(candidate);
-      }
-      saved.push(entry);
+      const stored = await idbPut(candidate).catch((error) => {
+        throw friendlyStorageError(error);
+      });
+      saved.push({ ...stored, photo: item.photo, photoBlob: undefined });
       savedKeys.add(item.key);
     }
 
@@ -2712,6 +2749,9 @@ function openEntryDialog(entry = null) {
 
   state.editingId = entry?.id || null;
   state.pendingPhoto = entry?.photo ? safePhoto(entry.photo) : "";
+  state.pendingPhotoBlob = null;
+  state.pendingPhotoSize = entry?.photoSize || 0;
+  state.pendingPhotoMime = entry?.photoMime || "";
   state.formDirty = false;
   state.photoProcessing = false;
   state.lastExif = null;
@@ -2818,6 +2858,9 @@ async function requestCloseEntryDialog() {
   state.editingId = null;
   state.photoProcessing = false;
   state.pendingPhoto = "";
+  state.pendingPhotoBlob = null;
+  state.pendingPhotoSize = 0;
+  state.pendingPhotoMime = "";
   state.lastExif = null;
   hideAirlineSuggestions();
   hideAllCombos();
@@ -2879,13 +2922,19 @@ async function compressImage(file) {
   if (source.close) source.close();
 
   let quality = 0.84;
-  let dataUrl = canvas.toDataURL("image/jpeg", quality);
-  while (dataUrl.length * 0.75 > 1.9 * 1024 * 1024 && quality > 0.58) {
-    quality -= 0.07;
-    dataUrl = canvas.toDataURL("image/jpeg", quality);
+  const encode = (q) =>
+    new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error("照片压缩失败，请换一张图片重试。"));
+      }, "image/webp", q);
+    });
+  let blob = await encode(quality);
+  while (blob.size > 1.9 * 1024 * 1024 && quality > 0.5) {
+    quality -= 0.08;
+    blob = await encode(quality);
   }
-  const approxBytes = Math.round((dataUrl.length - dataUrl.indexOf(",") - 1) * 0.75);
-  return { dataUrl, approxBytes, width, height };
+  return { blob, bytes: blob.size, mime: blob.type, width, height };
 }
 
 function loadImage(file) {
@@ -2933,12 +2982,15 @@ async function handlePhotoFile(file) {
     );
     state.lastExif = exif;
     const result = await compressImage(file);
-    state.pendingPhoto = result.dataUrl;
+    state.pendingPhoto = makeRuntimePhotoUrl(result.blob);
+    state.pendingPhotoBlob = result.blob;
+    state.pendingPhotoSize = result.bytes;
+    state.pendingPhotoMime = result.mime;
     applyExifToSingleForm(exif);
     markFormDirty();
     renderExifBanner(exif);
     renderPhotoState(
-      `已压缩 · ${formatBytes(result.approxBytes)} · ${result.width}×${result.height}`,
+      `已压缩 · ${formatBytes(result.bytes)} · ${result.width}×${result.height}`,
     );
     setTimeout(() => showSingleExifNotice(exif), 160);
   } catch (error) {
@@ -3016,36 +3068,59 @@ async function saveEntry(event) {
   ui.saveEntryBtn.classList.add("is-saving");
   ui.saveEntryBtn.disabled = true;
   ui.saveEntryText.textContent = "保存中…";
+  let newPhoto = null;
   try {
-    let photo = state.pendingPhoto;
-    if (state.mode === "cloud" && photo.startsWith("data:")) {
-      ui.saveEntryText.textContent = "上传照片…";
-      photo = await cloudUploadPhoto(photo);
+    if (state.pendingPhotoBlob) {
+      const photoId = uid();
+      const blob = state.pendingPhotoBlob;
+      await idbPhotoPut({
+        id: photoId,
+        blob,
+        mime: blob.type || state.pendingPhotoMime || "image/webp",
+        size: blob.size,
+      }).catch((error) => {
+        throw friendlyStorageError(error);
+      });
+      newPhoto = {
+        photoId,
+        photoSize: blob.size,
+        photoMime: blob.type || state.pendingPhotoMime || "image/webp",
+      };
     }
+    const photo = state.pendingPhoto || "";
+    const photoFields = newPhoto
+      ? newPhoto
+      : !photo
+        ? { photoId: "", photoSize: 0, photoMime: "" }
+        : existing
+          ? {
+              photoId: existing.photoId || "",
+              photoSize: existing.photoSize || 0,
+              photoMime: existing.photoMime || "",
+            }
+          : { photoId: "", photoSize: 0, photoMime: "" };
     let saved;
     if (existing) {
       const updated = {
         ...existing,
         ...fields,
+        ...photoFields,
         photo,
         updatedAt: now,
       };
-      if (state.mode === "local") {
-        saved = await idbPut(updated).catch((error) => {
-          throw friendlyStorageError(error);
-        });
-        state.entries = state.entries.map((entry) =>
-          entry.id === saved.id ? saved : entry,
-        );
-      } else {
-        saved = await cloudUpdate(updated);
-        state.entries = state.entries.map((entry) =>
-          entry.id === saved.id ? saved : entry,
-        );
+      saved = await idbPut(updated).catch((error) => {
+        throw friendlyStorageError(error);
+      });
+      if (existing.photoId && existing.photoId !== saved.photoId) {
+        await idbPhotoDelete(existing.photoId).catch(() => {});
       }
+      state.entries = state.entries.map((entry) =>
+        entry.id === saved.id ? saved : entry,
+      );
     } else {
       const candidate = sanitizeEntry({
         ...fields,
+        ...photoFields,
         id: uid(),
         photo,
         demo: false,
@@ -3053,17 +3128,16 @@ async function saveEntry(event) {
         updatedAt: now,
       });
       if (!candidate) throw new Error("档案信息不完整，请检查后重试。");
-      if (state.mode === "local") {
-        saved = await idbPut(candidate).catch((error) => {
-          throw friendlyStorageError(error);
-        });
-      } else {
-        saved = await cloudCreate(candidate);
-      }
+      saved = await idbPut(candidate).catch((error) => {
+        throw friendlyStorageError(error);
+      });
       state.entries.unshift(saved);
     }
 
     state.formDirty = false;
+    state.pendingPhotoBlob = null;
+    state.pendingPhotoSize = 0;
+    state.pendingPhotoMime = "";
     const returnId = state.returnToDetailId;
     state.returnToDetailId = null;
     state.editingId = null;
@@ -3073,6 +3147,9 @@ async function saveEntry(event) {
     showToast(existing ? "档案已更新" : "已收进档案", "success");
     if (returnId) setTimeout(() => openDetail(returnId), 140);
   } catch (error) {
+    if (newPhoto?.photoId) {
+      await idbPhotoDelete(newPhoto.photoId).catch(() => {});
+    }
     showToast(error.message || "保存失败，请稍后重试", "error");
   } finally {
     state.saving = false;
@@ -3142,7 +3219,6 @@ function renderDetail() {
     ui.detailPhotoBg.src = photo;
     ui.detailPhotoBg.hidden = false;
     ui.detailPhotoEmpty.hidden = true;
-    ui.openOriginalBtn.hidden = false;
   } else {
     ui.detailImage.removeAttribute("src");
     ui.detailImage.alt = "";
@@ -3150,7 +3226,6 @@ function renderDetail() {
     ui.detailPhotoBg.removeAttribute("src");
     ui.detailPhotoBg.hidden = true;
     ui.detailPhotoEmpty.hidden = false;
-    ui.openOriginalBtn.hidden = true;
   }
   ui.detailScroll.scrollTop = 0;
 }
@@ -3160,25 +3235,6 @@ function navigateDetail(delta) {
   if (next < 0 || next >= state.detailList.length) return;
   state.detailIndex = next;
   renderDetail();
-}
-
-function openOriginalPhoto(photo) {
-  if (!photo.startsWith("data:")) {
-    window.open(photo, "_blank", "noopener");
-    return;
-  }
-  try {
-    const [header, encoded] = photo.split(",");
-    const mime = header.match(/^data:([^;]+)/)?.[1] || "image/jpeg";
-    const binary = atob(encoded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
-    window.open(url, "_blank", "noopener");
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  } catch {
-    showToast("无法打开原图，请重新导出备份后查看。", "error");
-  }
 }
 
 function closeDetailDialog() {
@@ -3202,11 +3258,7 @@ async function deleteCurrentEntry() {
   if (!ok) return;
   state.busy = true;
   try {
-    if (state.mode === "local") {
-      await idbDelete(entry.id);
-    } else {
-      await cloudDelete(entry.id);
-    }
+    await idbDeleteEntry(entry);
     state.entries = state.entries.filter((item) => item.id !== entry.id);
     state.detailList = state.detailList.filter((item) => item.id !== entry.id);
     if (!state.detailList.length) {
@@ -3226,49 +3278,20 @@ async function deleteCurrentEntry() {
 
 /* ---------- Data actions ---------- */
 
-async function switchMode(mode) {
-  if (state.busy || mode === state.mode) return;
-  if (mode === "cloud" && !state.cloudAvailable) {
-    showToast("云端服务未连接，请先启动 server.mjs", "error");
-    return;
-  }
-  state.busy = true;
-  renderDataPanel();
-  try {
-    const entries = await loadModeEntries(mode);
-    state.mode = mode;
-    state.entries = entries;
-    state.query = "";
-    state.spot = "";
-    state.onlyLivery = false;
-    ui.searchInput.value = "";
-    writePref(PREFS.mode, mode);
-    syncStorageUI();
-    renderAll();
-    showToast(
-      mode === "cloud"
-        ? `已切换到云端 · ${entries.length} 条档案`
-        : `已切换到本地 · ${entries.length} 条档案`,
-      "success",
-    );
-  } catch (error) {
-    showToast(error.message || "切换存储位置失败", "error");
-  } finally {
-    state.busy = false;
-    renderDataPanel();
-  }
-}
-
-function setDataBusy(busy) {
+function setDataBusy(busy, message = "") {
   state.busy = busy;
+  state.backupMessage = busy ? message : "";
   renderDataPanel();
 }
 
-async function portablePhoto(photo) {
-  if (!photo.startsWith("/uploads/")) return photo;
-  const response = await fetch(photo, { cache: "no-store" });
-  if (!response.ok) throw new Error("云端照片下载失败，请稍后重试。");
-  return blobToDataUrl(await response.blob());
+function setBackupProgress(message) {
+  state.backupMessage = message || "";
+  if (ui.backupProgressText) ui.backupProgressText.textContent = state.backupMessage;
+  if (ui.backupProgress) ui.backupProgress.hidden = !state.busy || !state.backupMessage;
+}
+
+function nextPaint() {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
 function blobToDataUrl(blob) {
@@ -3280,40 +3303,197 @@ function blobToDataUrl(blob) {
   });
 }
 
-async function exportBackup() {
-  if (state.busy) return;
-  setDataBusy(true);
-  try {
-    const entries = [];
-    for (const entry of state.entries) {
-      const next = { ...entry };
-      if (state.mode === "cloud" && safePhoto(entry.photo).startsWith("/uploads/")) {
-        next.photo = await portablePhoto(entry.photo);
-      }
-      entries.push(next);
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 90_000);
+}
+
+function backupStamp(date = new Date()) {
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
+}
+
+function manifestMeta(entry) {
+  const clean = sanitizeEntry({
+    ...entry,
+    photo: "",
+    photoId: "",
+    photoSize: 0,
+    photoMime: "",
+    demo: false,
+  });
+  if (!clean) return null;
+  const { photo, photoId, photoSize, photoMime, demo, ...meta } = clean;
+  return meta;
+}
+
+async function loadEntryPhoto(entry) {
+  if (!entry) return null;
+  if (entry.photoId) {
+    const record = await idbPhotoGet(entry.photoId);
+    if (record?.blob?.size) {
+      return {
+        blob: record.blob,
+        mime: record.mime || record.blob.type || entry.photoMime || "image/jpeg",
+      };
     }
-    const payload = {
-      app: "AEROLOG",
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      mode: state.mode,
-      entries,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    const stamp = new Date();
-    anchor.href = url;
-    anchor.download = `aerolog-backup-${stamp.getFullYear()}${pad(
-      stamp.getMonth() + 1,
-    )}${pad(stamp.getDate())}-${pad(stamp.getHours())}${pad(stamp.getMinutes())}.json`;
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    showToast(`备份已导出 · ${entries.length} 条`, "success");
+    return null;
+  }
+  const photo = safePhoto(entry.photo);
+  if (!photo) return null;
+  if (photo.startsWith("idb:")) {
+    const record = await idbPhotoGet(photo.slice(4));
+    if (record?.blob?.size) {
+      return {
+        blob: record.blob,
+        mime: record.mime || record.blob.type || entry.photoMime || "image/jpeg",
+      };
+    }
+    return null;
+  }
+  if (photo.startsWith("data:image/")) {
+    try {
+      const blob = dataUrlToBlob(photo);
+      return blob.size ? { blob, mime: blob.type || "image/jpeg" } : null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const response = await fetch(photo, { cache: "no-store" });
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    return blob.size ? { blob, mime: blob.type || entry.photoMime || "image/jpeg" } : null;
+  } catch {
+    return null;
+  }
+}
+
+function packExportItems(items) {
+  const parts = [];
+  let current = [];
+  let estimated = 192 * 1024;
+  const encoder = new TextEncoder();
+  for (const item of items) {
+    const cost = (item.blob?.size || 0) + encoder.encode(JSON.stringify(item.meta)).length + 512;
+    if (cost + 192 * 1024 > MAX_ZIP_BYTES) {
+      throw new Error("单条档案的照片或信息超过 50MB，无法生成一个独立的备份包。");
+    }
+    if (current.length && estimated + cost > MAX_ZIP_BYTES) {
+      parts.push(current);
+      current = [];
+      estimated = 192 * 1024;
+    }
+    current.push(item);
+    estimated += cost;
+  }
+  if (current.length) parts.push(current);
+  return parts;
+}
+
+async function exportBackupZip(entries, scope) {
+  if (state.busy || !entries.length) return;
+  setDataBusy(true, "正在整理照片…");
+  try {
+    const items = [];
+    for (let index = 0; index < entries.length; index += 1) {
+      setBackupProgress(`正在整理照片 ${index + 1} / ${entries.length}`);
+      if (index % 3 === 0) await nextPaint();
+      const meta = manifestMeta(entries[index]);
+      if (!meta) continue;
+      let photo = null;
+      try {
+        photo = await loadEntryPhoto(entries[index]);
+      } catch {
+        photo = null;
+      }
+      if (!photo?.blob) {
+        items.push({ meta, blob: null, missing: true });
+      } else {
+        const mime = photo.mime || "image/jpeg";
+        items.push({
+          meta,
+          blob: photo.blob,
+          mime,
+          ext: extensionForMime(mime),
+          missing: false,
+        });
+      }
+    }
+    if (!items.length) throw new Error("当前没有可以导出的档案。");
+    const parts = packExportItems(items);
+    const exportedAt = new Date().toISOString();
+    const backupId = uid();
+    const stamp = backupStamp();
+    const cleanScope =
+      scope?.type === "range"
+        ? { type: "range", from: scope.from, to: scope.to }
+        : { type: "all" };
+    const baseName =
+      cleanScope.type === "range"
+        ? `aerolog-${cleanScope.from}_${cleanScope.to}`
+        : "aerolog-all";
+    const downloads = [];
+    for (let partIndex = 0; partIndex < parts.length; partIndex += 1) {
+      setBackupProgress(`正在生成备份包 ${partIndex + 1} / ${parts.length}`);
+      await nextPaint();
+      const partItems = parts[partIndex];
+      const photos = [];
+      const manifestEntries = [];
+      let photoNumber = 0;
+      for (const item of partItems) {
+        if (item.blob) {
+          photoNumber += 1;
+          const name = `photos/${String(photoNumber).padStart(4, "0")}.${item.ext}`;
+          const bytes = new Uint8Array(await item.blob.arrayBuffer());
+          photos.push({ name, bytes });
+          manifestEntries.push({
+            ...item.meta,
+            photoFile: name,
+            photoMime: item.mime,
+            photoSize: item.blob.size,
+          });
+        } else {
+          manifestEntries.push({ ...item.meta, missingPhoto: true });
+        }
+      }
+      const manifest = {
+        app: "AEROLOG",
+        format: "zip",
+        version: 1,
+        backupId,
+        exportedAt,
+        scope: cleanScope,
+        part: { index: partIndex + 1, total: parts.length },
+        entries: manifestEntries,
+      };
+      const zip = createBackupZip(manifest, photos);
+      if (zip.size > MAX_ZIP_BYTES) {
+        throw new Error("生成的备份包超过 50MB，请减少一次导出的档案数量后重试。");
+      }
+      const suffix = parts.length > 1 ? `-part${partIndex + 1}of${parts.length}` : "";
+      downloads.push({ blob: zip, name: `${baseName}-${stamp}${suffix}.zip` });
+    }
+    for (let index = 0; index < downloads.length; index += 1) {
+      downloadBlob(downloads[index].blob, downloads[index].name);
+      if (index < downloads.length - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    }
+    const missing = items.filter((item) => item.missing).length;
+    showToast(
+      parts.length > 1
+        ? `已生成 ${parts.length} 个备份包，每个不超过 50MB`
+        : missing
+          ? `备份已导出，有 ${missing} 条缺少照片`
+          : `备份已导出 · ${items.length} 条档案`,
+      "success",
+    );
   } catch (error) {
     showToast(error.message || "导出失败", "error");
   } finally {
@@ -3321,70 +3501,270 @@ async function exportBackup() {
   }
 }
 
-function parseImportPayload(payload) {
+async function exportBackup() {
+  return exportBackupZip([...state.entries], { type: "all" });
+}
+
+function openExportRangeDialog() {
+  if (state.busy || !state.entries.length) return;
+  const dates = state.entries
+    .map((entry) => dateParts(entry.shotAt).iso)
+    .filter(Boolean)
+    .sort();
+  if (!dates.length) {
+    showToast("还没有可导出的拍摄日期。", "error");
+    return;
+  }
+  ui.exportRangeFrom.value = dates[0];
+  ui.exportRangeTo.value = dates[dates.length - 1];
+  ui.exportRangeError.hidden = true;
+  ui.exportRangeError.textContent = "";
+  openDialog(ui.exportRangeDialog);
+  requestAnimationFrame(() => ui.exportRangeDialog.focus({ preventScroll: true }));
+}
+
+function setRangeError(message) {
+  ui.exportRangeError.textContent = message;
+  ui.exportRangeError.hidden = false;
+}
+
+function confirmExportRange() {
+  const from = ui.exportRangeFrom.value;
+  const to = ui.exportRangeTo.value;
+  if (!from || !to) {
+    setRangeError("请选择开始日期和结束日期。");
+    return;
+  }
+  if (from > to) {
+    setRangeError("开始日期不能晚于结束日期。");
+    return;
+  }
+  const selected = state.entries.filter((entry) => {
+    const date = dateParts(entry.shotAt).iso;
+    return date && date >= from && date <= to;
+  });
+  if (!selected.length) {
+    setRangeError("这个日期段内没有拍到飞机，请换一个范围。");
+    return;
+  }
+  closeDialog(ui.exportRangeDialog);
+  exportBackupZip(selected, { type: "range", from, to });
+}
+
+async function exportJsonBackup() {
+  if (state.busy || !state.entries.length) return;
+  setDataBusy(true, "正在生成 JSON 兼容备份…");
+  try {
+    const entries = [];
+    for (let index = 0; index < state.entries.length; index += 1) {
+      setBackupProgress(`正在整理照片 ${index + 1} / ${state.entries.length}`);
+      if (index % 3 === 0) await nextPaint();
+      const meta = manifestMeta(state.entries[index]);
+      if (!meta) continue;
+      let photo = null;
+      try {
+        photo = await loadEntryPhoto(state.entries[index]);
+      } catch {
+        photo = null;
+      }
+      const dataUrl = photo?.blob ? await blobToDataUrl(photo.blob) : "";
+      entries.push({ ...meta, photo: dataUrl });
+    }
+    const payload = {
+      app: "AEROLOG",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      entries,
+    };
+    const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
+    downloadBlob(blob, `aerolog-backup-${backupStamp()}.json`);
+    showToast(`JSON 兼容备份已导出 · ${entries.length} 条`, "success");
+  } catch (error) {
+    showToast(error.message || "导出失败", "error");
+  } finally {
+    setDataBusy(false);
+  }
+}
+
+async function parseZipBackup(file) {
+  if (file.size > MAX_ZIP_BYTES) {
+    throw new Error("ZIP 文件超过 50MB，请导入拆分后的单个备份文件。");
+  }
+  const { manifest, files } = readBackupZip(await file.arrayBuffer());
+  const items = [];
+  for (const raw of manifest.entries) {
+    const entry = sanitizeEntry({
+      ...raw,
+      photo: "",
+      photoId: "",
+      photoSize: 0,
+      photoMime: "",
+      demo: false,
+    });
+    if (!entry) continue;
+    const name = typeof raw.photoFile === "string" ? raw.photoFile : "";
+    const bytes = name ? files[name] : null;
+    let blob = null;
+    let mime = "";
+    if (bytes?.byteLength) {
+      mime = typeof raw.photoMime === "string" && raw.photoMime.startsWith("image/")
+        ? raw.photoMime
+        : mimeForName(name);
+      blob = new Blob([bytes], { type: mime });
+    }
+    const missing = Boolean(raw.missingPhoto || (name && !blob));
+    items.push({ entry, blob, mime, missing });
+  }
+  if (!items.length) throw new Error("备份里没有可导入的档案。");
+  return { items, manifest };
+}
+
+async function parseLegacyJsonBackup(file) {
+  if (file.size > 200 * 1024 * 1024) {
+    throw new Error("JSON 备份文件不能超过 200MB，请使用 ZIP 备份。");
+  }
+  let payload;
+  try {
+    payload = JSON.parse(await file.text());
+  } catch {
+    throw new Error("这个文件不是有效的 AEROLOG 备份。");
+  }
   const raw = Array.isArray(payload)
     ? payload
     : Array.isArray(payload?.entries)
       ? payload.entries
       : null;
   if (!raw) throw new Error("这个文件不是有效的 AEROLOG 备份。");
-  if (raw.length > 10000) throw new Error("备份中的档案数量过多。");
-  const map = new Map();
-  for (const item of raw) {
-    const entry = sanitizeEntry(item);
-    if (entry) map.set(entry.id, entry);
+  if (raw.length > MAX_IMPORT_ENTRIES) throw new Error("备份中的档案数量过多。");
+  const items = [];
+  for (const source of raw) {
+    const originalPhoto = typeof source?.photo === "string" ? source.photo.trim() : "";
+    const entry = sanitizeEntry({
+      ...source,
+      photo: "",
+      photoId: "",
+      photoSize: 0,
+      photoMime: "",
+      demo: false,
+    });
+    if (!entry) continue;
+    let blob = null;
+    let keepPhoto = "";
+    let missing = false;
+    if (originalPhoto.startsWith("data:image/")) {
+      try {
+        blob = dataUrlToBlob(originalPhoto);
+      } catch {
+        missing = true;
+      }
+    } else if (originalPhoto) {
+      const safe = safePhoto(originalPhoto);
+      if (safe.startsWith("assets/")) keepPhoto = safe;
+      else missing = true;
+    }
+    items.push({ entry, blob, mime: blob?.type || "", keepPhoto, missing });
   }
-  if (!map.size) throw new Error("备份里没有可导入的档案。");
-  return [...map.values()];
+  if (!items.length) throw new Error("备份里没有可导入的档案。");
+  return { items, manifest: null };
 }
 
 async function importBackupFile(file) {
-  if (!file) return;
-  if (file.size > 200 * 1024 * 1024) {
-    showToast("备份文件不能超过 200MB", "error");
-    return;
-  }
-  let imported;
+  if (!file || state.busy) return;
+  const lower = String(file.name || "").toLowerCase();
+  const isJson = lower.endsWith(".json") || file.type.includes("json");
+  let parsed;
+  setDataBusy(true, isJson ? "正在读取旧版 JSON 备份…" : "正在读取 ZIP 备份…");
   try {
-    const payload = JSON.parse(await file.text());
-    imported = parseImportPayload(payload);
+    await nextPaint();
+    parsed = isJson ? await parseLegacyJsonBackup(file) : await parseZipBackup(file);
   } catch (error) {
+    setDataBusy(false);
     showToast(error.message || "读取备份失败", "error");
     return;
   }
+  setDataBusy(false);
+  const items = parsed.items;
+  const missingItems = items.filter((item) => item.missing);
+  const partLabel =
+    parsed.manifest?.part?.total > 1
+      ? `（第 ${parsed.manifest.part.index} / ${parsed.manifest.part.total} 部分）`
+      : "";
   const ok = await confirmAction({
-    title: `导入 ${imported.length} 条档案？`,
+    title: `导入 ${items.length} 条档案${partLabel}？`,
     message:
-      "将合并到当前存储位置；如果 ID 相同，会覆盖已有的那一条。导入前可以先导出一份备份。",
+      `将合并到当前浏览器；如果 ID 相同，会覆盖已有的那一条。${
+        missingItems.length ? `其中 ${missingItems.length} 条缺少照片，会保留档案信息。` : ""
+      }导入前可以先导出一份备份。`,
     confirmLabel: "导入",
     cancelLabel: "取消",
     danger: false,
   });
   if (!ok) return;
 
-  setDataBusy(true);
+  setDataBusy(true, `正在导入 0 / ${items.length}`);
+  let done = 0;
   try {
-    if (state.mode === "local") {
-      const existing = await localRaw();
-      const merged = new Map(existing.map((entry) => [entry.id, entry]));
-      for (const entry of imported) merged.set(entry.id, entry);
-      await idbReplaceAll([...merged.values()]).catch((error) => {
-        throw friendlyStorageError(error);
-      });
-      await idbSetMeta("seeded", true);
-      state.entries = await localList();
-    } else {
-      for (const source of imported) {
-        const entry = { ...source };
-        if (safePhoto(entry.photo).startsWith("data:")) {
-          entry.photo = await cloudUploadPhoto(entry.photo);
-        }
-        await cloudCreate(entry);
+    await localList();
+    const existingRaw = await localRaw();
+    const merged = new Map(existingRaw.map((entry) => [entry.id, entry]));
+    for (const item of items) {
+      setBackupProgress(`正在导入 ${done + 1} / ${items.length}`);
+      if (done % 3 === 0) await nextPaint();
+      const current = merged.get(item.entry.id);
+      const entry = { ...item.entry };
+      if (item.blob) {
+        const photoId = uid();
+        const mime = item.blob.type || item.mime || "image/jpeg";
+        await idbPhotoPut({
+          id: photoId,
+          blob: item.blob,
+          mime,
+          size: item.blob.size,
+        }).catch((error) => {
+          throw friendlyStorageError(error);
+        });
+        entry.photoId = photoId;
+        entry.photo = `idb:${photoId}`;
+        entry.photoSize = item.blob.size;
+        entry.photoMime = mime;
+      } else if (item.keepPhoto) {
+        entry.photo = item.keepPhoto;
+        entry.photoId = "";
+        entry.photoSize = 0;
+        entry.photoMime = "";
+      } else if (item.missing && current?.photoId) {
+        entry.photo = current.photo || "";
+        entry.photoId = current.photoId;
+        entry.photoSize = current.photoSize || 0;
+        entry.photoMime = current.photoMime || "";
+      } else {
+        entry.photo = "";
+        entry.photoId = "";
+        entry.photoSize = 0;
+        entry.photoMime = "";
       }
-      state.entries = await cloudList();
+      merged.set(entry.id, entry);
+      done += 1;
     }
+    await idbReplaceAll([...merged.values()]).catch((error) => {
+      throw friendlyStorageError(error);
+    });
+    await idbSetMeta("seeded", true);
+    releaseRuntimePhotoUrls();
+    state.entries = await localList();
     renderAll();
-    showToast(`已导入 ${imported.length} 条档案`, "success");
+    showToast(`已导入 ${items.length} 条档案`, "success");
+    if (missingItems.length) {
+      const names = missingItems
+        .slice(0, 6)
+        .map((item) => item.entry.registration)
+        .join("、");
+      const more = missingItems.length > 6 ? ` 等` : "";
+      showNotice(
+        "备份中有缺少照片的档案",
+        `有 ${missingItems.length} 条档案缺少照片：${names}${more}。已保留它们的档案信息，你可以稍后在编辑页补充照片。`,
+      );
+    }
   } catch (error) {
     showToast(error.message || "导入失败", "error");
   } finally {
@@ -3392,73 +3772,12 @@ async function importBackupFile(file) {
   }
 }
 
-async function mergeEntriesIntoLocal(entries) {
-  const existing = await localRaw();
-  const merged = new Map(existing.map((entry) => [entry.id, entry]));
-  for (const entry of entries) merged.set(entry.id, entry);
-  await idbReplaceAll([...merged.values()]);
-  await idbSetMeta("seeded", true);
-  return [...merged.values()];
-}
-
-async function transferData() {
-  if (state.busy || !state.cloudAvailable || !state.entries.length) return;
-  const cloud = state.mode === "cloud";
-  const total = state.entries.length;
-  const ok = await confirmAction({
-    title: cloud ? "下载云端档案到本机？" : "同步本机档案到云端？",
-    message: cloud
-      ? `将把云端的 ${total} 条档案合并到当前浏览器。云端数据本身不会改变。`
-      : `将把本机的 ${total} 条档案合并到云端。本地数据仍会保留。`,
-    confirmLabel: cloud ? "下载到本机" : "同步到云端",
-    danger: false,
-  });
-  if (!ok) return;
-
-  setDataBusy(true);
-  try {
-    if (!cloud) {
-      let done = 0;
-      for (const source of state.entries) {
-        const entry = { ...source };
-        if (safePhoto(entry.photo).startsWith("data:")) {
-          entry.photo = await cloudUploadPhoto(entry.photo);
-        }
-        await cloudCreate(entry);
-        done += 1;
-        ui.transferCopy.textContent = `正在同步 ${done} / ${total}`;
-      }
-      await checkCloudHealth();
-      showToast(`已同步 ${total} 条档案到云端`, "success");
-    } else {
-      const source = await cloudList();
-      const portable = [];
-      let done = 0;
-      for (const entry of source) {
-        const next = { ...entry };
-        if (safePhoto(next.photo).startsWith("/uploads/")) {
-          next.photo = await portablePhoto(next.photo);
-        }
-        portable.push(next);
-        done += 1;
-        ui.transferCopy.textContent = `正在下载 ${done} / ${source.length}`;
-      }
-      await mergeEntriesIntoLocal(portable);
-      showToast(`已下载 ${portable.length} 条档案到本机`, "success");
-    }
-  } catch (error) {
-    showToast(error.message || "同步失败，请稍后重试", "error");
-  } finally {
-    setDataBusy(false);
-    renderAll();
-  }
-}
-
 async function refreshData({ silent = false } = {}) {
   if (state.busy) return;
-  setDataBusy(true);
+  setDataBusy(true, "正在重新载入…");
   try {
-    state.entries = await loadModeEntries(state.mode);
+    releaseRuntimePhotoUrls();
+    state.entries = await localList();
     renderAll();
     if (!silent) showToast("已重新载入当前档案", "success");
   } catch (error) {
@@ -3479,16 +3798,13 @@ async function removeDemos() {
     danger: true,
   });
   if (!ok) return;
-  setDataBusy(true);
+  setDataBusy(true, "正在移除示例…");
   try {
-    if (state.mode === "local") {
-      const next = state.entries.filter((entry) => !entry.demo);
-      await idbReplaceAll(next);
-      state.entries = next;
-    } else {
-      for (const entry of demos) await cloudDelete(entry.id);
-      state.entries = await cloudList();
-    }
+    const next = state.entries.filter((entry) => !entry.demo);
+    await idbReplaceAll(next).catch((error) => {
+      throw friendlyStorageError(error);
+    });
+    state.entries = next;
     renderAll();
     showToast(`已移除 ${demos.length} 条示例档案`, "success");
   } catch (error) {
@@ -3500,28 +3816,24 @@ async function removeDemos() {
 
 async function clearAllData() {
   if (state.busy) return;
-  const label = state.mode === "cloud" ? "云端" : "本地";
   const ok = await confirmAction({
-    title: `清空${label}档案？`,
-    message: `当前 ${state.entries.length} 条档案会从${label}存储中永久删除。建议先导出备份。`,
+    title: "清空本地档案？",
+    message: `当前 ${state.entries.length} 条档案及其照片会从当前浏览器永久删除。建议先导出备份。`,
     confirmLabel: "全部清空",
   });
   if (!ok) return;
-  setDataBusy(true);
+  setDataBusy(true, "正在清空本地档案…");
   try {
-    if (state.mode === "local") {
-      await idbClear();
-      await idbSetMeta("seeded", true);
-    } else {
-      await cloudClear();
-    }
+    await idbClear();
+    await idbSetMeta("seeded", true);
+    releaseRuntimePhotoUrls();
     state.entries = [];
     state.query = "";
     state.spot = "";
     state.onlyLivery = false;
     ui.searchInput.value = "";
     renderAll();
-    showToast(`${label}档案已清空`, "success");
+    showToast("本地档案已清空", "success");
   } catch (error) {
     showToast(error.message || "清空失败", "error");
   } finally {
@@ -3735,6 +4047,9 @@ function bindEvents() {
   ui.removePhoto.addEventListener("click", () => {
     if (state.batch.active) return;
     state.pendingPhoto = "";
+    state.pendingPhotoBlob = null;
+    state.pendingPhotoSize = 0;
+    state.pendingPhotoMime = "";
     state.lastExif = null;
     state.formOffsetSource = "zone";
     state.formShotTimezone = ui.exifTimezone.value || DEFAULT_TIMEZONE;
@@ -3824,25 +4139,17 @@ function bindEvents() {
   ui.nextEntryBtn.addEventListener("click", () => navigateDetail(1));
   ui.editEntryBtn.addEventListener("click", editCurrentEntry);
   ui.deleteEntryBtn.addEventListener("click", deleteCurrentEntry);
-  ui.openOriginalBtn.addEventListener("click", () => {
-    const entry = state.detailList[state.detailIndex];
-    const photo = safePhoto(entry?.photo);
-    if (photo) openOriginalPhoto(photo);
-  });
   ui.detailDialog.addEventListener("keydown", (event) => {
     if (event.key === "ArrowLeft") navigateDetail(-1);
     if (event.key === "ArrowRight") navigateDetail(1);
   });
 
-  for (const card of ui.dataDialog.querySelectorAll("[data-mode]")) {
-    card.addEventListener("click", () => switchMode(card.dataset.mode));
-  }
-  ui.refreshCloudBtn.addEventListener("click", () =>
-    checkCloudHealth({ announce: true }).then(() => renderDataPanel()),
-  );
-  ui.exportBtn.addEventListener("click", exportBackup);
+  ui.exportBtn.addEventListener("click", () => exportBackup());
+  ui.exportRangeBtn.addEventListener("click", openExportRangeDialog);
+  ui.exportJsonBtn.addEventListener("click", exportJsonBackup);
+  ui.exportRangeCancel.addEventListener("click", () => closeDialog(ui.exportRangeDialog));
+  ui.exportRangeConfirm.addEventListener("click", confirmExportRange);
   ui.importBtn.addEventListener("click", () => ui.importFile.click());
-  ui.transferBtn.addEventListener("click", transferData);
   ui.refreshDataBtn.addEventListener("click", () => refreshData());
   ui.removeDemoBtn.addEventListener("click", removeDemos);
   ui.clearAllBtn.addEventListener("click", clearAllData);
@@ -3872,7 +4179,13 @@ function bindEvents() {
     event.preventDefault();
     requestCloseEntryDialog();
   });
-  for (const dialog of [ui.entryDialog, ui.detailDialog, ui.dataDialog, ui.noticeDialog]) {
+  for (const dialog of [
+    ui.entryDialog,
+    ui.detailDialog,
+    ui.dataDialog,
+    ui.exportRangeDialog,
+    ui.noticeDialog,
+  ]) {
     dialog.addEventListener("click", (event) => {
       if (event.target !== dialog) return;
       if (dialog === ui.entryDialog) requestCloseEntryDialog();
@@ -3920,7 +4233,6 @@ function bindEvents() {
         image.hidden = true;
         ui.detailPhotoBg.hidden = true;
         ui.detailPhotoEmpty.hidden = false;
-        ui.openOriginalBtn.hidden = true;
       } else if (image.closest(".card-media")) {
         image.hidden = true;
       }

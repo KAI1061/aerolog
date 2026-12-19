@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#080a09" />
     <meta
       name="description"
-      content="AEROLOG 航迹 —— 为拍过的每一架飞机留下可检索的私人档案。记录注册号、机位、设备与拍摄时间，支持本地与云端保存。"
+      content="AEROLOG 航迹 —— 为拍过的每一架飞机留下可检索的私人档案。记录注册号、机位、设备与拍摄时间，存储在本地浏览器，支持 ZIP 备份与恢复。"
     />
     <title>AEROLOG 航迹 · 飞行影像档案</title>
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
@@ -24,8 +24,6 @@
       <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></symbol>
       <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M4 10h16" /></symbol>
       <symbol id="i-hard-drive" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M7 15h.01M11 15h.01M3 12h18" /></symbol>
-      <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.4 9.4 4.3 4.3 0 0 1 17 18z" /></symbol>
-      <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.4 9.4 4.3 4.3 0 0 1 17 18zM4 4l16 16" /></symbol>
       <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 21h16" /></symbol>
       <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 21V9m0 0 5 5m-5-5-5 5M4 3h16" /></symbol>
       <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M18.4 10A7 7 0 0 0 6.2 6.2L4 8m16 8-2.2 1.8A7 7 0 0 1 5.6 14" /></symbol>
@@ -66,7 +64,7 @@
         </nav>
 
         <div class="header-actions">
-          <button class="storage-pill" id="storagePill" type="button" data-open-data title="存储与数据">
+          <button class="storage-pill" id="storagePill" type="button" data-open-data title="本地数据与备份">
             <span class="status-dot" id="storageDot"></span>
             <span id="storagePillText">本地存储</span>
             <svg class="icon storage-data-icon"><use href="#i-database" /></svg>
@@ -764,9 +762,6 @@
             <span>NO PHOTOGRAPH</span>
           </div>
           <span class="detail-photo-label">SIGHTING / <span id="detailPhotoNo">01</span></span>
-          <button class="detail-original" id="openOriginalBtn" type="button">
-            <svg class="icon"><use href="#i-external" /></svg> 查看原图
-          </button>
         </div>
 
         <div class="detail-info">
@@ -827,12 +822,12 @@
       </div>
     </dialog>
 
-    <!-- Storage and data -->
+    <!-- Local storage and backup -->
     <dialog class="sheet data-dialog" id="dataDialog" tabindex="-1" aria-labelledby="dataDialogTitle">
       <header class="dialog-head">
         <div>
-          <p class="eyebrow"><span class="eyebrow-dot"></span> STORAGE & DATA</p>
-          <h2 id="dataDialogTitle">存储与数据</h2>
+          <p class="eyebrow"><span class="eyebrow-dot"></span> LOCAL STORAGE & BACKUP</p>
+          <h2 id="dataDialogTitle">本地数据与备份</h2>
         </div>
         <button class="close-btn" type="button" data-close-dialog aria-label="关闭">
           <svg class="icon"><use href="#i-close" /></svg>
@@ -843,39 +838,23 @@
         <section class="data-section">
           <div class="section-label-row">
             <h3>保存位置</h3>
-            <span class="data-current" id="dataCurrentLabel">当前：本地</span>
+            <span class="data-current">仅此设备</span>
           </div>
-          <div class="mode-grid">
-            <button class="mode-card" type="button" data-mode="local">
-              <span class="mode-icon"><svg class="icon"><use href="#i-hard-drive" /></svg></span>
-              <span class="mode-copy">
-                <strong>本地存储</strong>
-                <small>保存在当前浏览器，不上传网络</small>
-              </span>
-              <span class="mode-check"><svg class="icon"><use href="#i-check" /></svg></span>
-            </button>
-            <button class="mode-card" type="button" data-mode="cloud">
-              <span class="mode-icon"><svg class="icon"><use href="#i-cloud" /></svg></span>
-              <span class="mode-copy">
-                <strong>云端存储</strong>
-                <small>保存在此应用的服务端，可跨设备访问</small>
-              </span>
-              <span class="mode-check"><svg class="icon"><use href="#i-check" /></svg></span>
-            </button>
+          <div class="local-vault-card">
+            <span class="mode-icon"><svg class="icon"><use href="#i-hard-drive" /></svg></span>
+            <span class="mode-copy">
+              <strong>浏览器本地档案</strong>
+              <small>照片以 Blob 保存在 IndexedDB，不上传网络</small>
+            </span>
+            <span class="mode-check"><svg class="icon"><use href="#i-check" /></svg></span>
           </div>
-          <div class="cloud-status" id="cloudStatus">
-            <span class="status-dot"></span>
-            <span id="cloudStatusText">正在检测云端服务…</span>
-            <button class="text-btn" id="refreshCloudBtn" type="button">
-              <svg class="icon"><use href="#i-refresh" /></svg> 刷新
-            </button>
-          </div>
+          <p class="local-vault-note">清除浏览器数据、使用无痕窗口或更换设备前，请先导出 ZIP 备份。</p>
         </section>
 
         <section class="data-summary" aria-label="当前数据概览">
           <div><span>当前档案</span><strong id="dataEntryCount">0</strong></div>
           <div><span>含照片</span><strong id="dataPhotoCount">0</strong></div>
-          <div><span>档案体积</span><strong id="dataSize">0 KB</strong></div>
+          <div><span>本机体积</span><strong id="dataSize">0 KB</strong></div>
         </section>
 
         <section class="data-section">
@@ -883,35 +862,61 @@
           <div class="data-actions">
             <button class="data-action" id="exportBtn" type="button">
               <span class="action-icon"><svg class="icon"><use href="#i-download" /></svg></span>
-              <span><strong>导出备份</strong><small>下载为 JSON，包含照片</small></span>
+              <span><strong>导出全部备份</strong><small>打包为 ZIP，照片保留原文件 · 超过 50MB 自动拆分</small></span>
+              <svg class="icon action-arrow"><use href="#i-arrow" /></svg>
+            </button>
+            <button class="data-action" id="exportRangeBtn" type="button">
+              <span class="action-icon"><svg class="icon"><use href="#i-calendar" /></svg></span>
+              <span><strong>按日期段导出</strong><small>选择拍摄日期范围，生成独立 ZIP 备份</small></span>
               <svg class="icon action-arrow"><use href="#i-arrow" /></svg>
             </button>
             <button class="data-action" id="importBtn" type="button">
               <span class="action-icon"><svg class="icon"><use href="#i-upload" /></svg></span>
-              <span><strong>导入备份</strong><small>合并一个 AEROLOG JSON 文件</small></span>
-              <svg class="icon action-arrow"><use href="#i-arrow" /></svg>
-            </button>
-            <button class="data-action" id="transferBtn" type="button">
-              <span class="action-icon"><svg class="icon"><use href="#i-cloud" /></svg></span>
-              <span><strong id="transferTitle">同步到云端</strong><small id="transferCopy">把本机档案合并到云端</small></span>
+              <span><strong>导入 ZIP / JSON 备份</strong><small>自动识别新备份或旧版 JSON，合并到本机</small></span>
               <svg class="icon action-arrow"><use href="#i-arrow" /></svg>
             </button>
             <button class="data-action" id="refreshDataBtn" type="button">
               <span class="action-icon"><svg class="icon"><use href="#i-refresh" /></svg></span>
-              <span><strong>重新载入</strong><small>从当前保存位置读取最新数据</small></span>
+              <span><strong>重新载入</strong><small>从本地数据库重新读取最新数据</small></span>
               <svg class="icon action-arrow"><use href="#i-arrow" /></svg>
             </button>
           </div>
+          <div class="backup-progress" id="backupProgress" role="status" aria-live="polite" hidden>
+            <span class="backup-spinner" aria-hidden="true"></span>
+            <span id="backupProgressText">正在准备备份…</span>
+          </div>
+          <details class="legacy-export">
+            <summary>兼容旧版备份</summary>
+            <div class="legacy-export-body">
+              <button class="text-btn" id="exportJsonBtn" type="button">导出旧版 JSON（适合小批量）</button>
+              <p>照片会转为 base64，体积和内存占用明显更大；新备份推荐使用 ZIP。</p>
+            </div>
+          </details>
         </section>
 
         <section class="data-section danger-zone">
           <h3>危险操作</h3>
           <div class="danger-actions">
             <button class="text-btn" id="removeDemoBtn" type="button">移除全部示例档案</button>
-            <button class="text-btn danger-text" id="clearAllBtn" type="button">清空当前存储</button>
+            <button class="text-btn danger-text" id="clearAllBtn" type="button">清空本地档案</button>
           </div>
-          <p class="data-note">清空后无法恢复，建议先导出一份备份。云端模式需要 Node 服务处于运行状态。</p>
+          <p class="data-note">清空会同时删除本机 IndexedDB 中的档案与照片，且无法恢复。建议先导出 ZIP 备份。</p>
         </section>
+      </div>
+    </dialog>
+
+    <dialog class="confirm-dialog range-dialog" id="exportRangeDialog" aria-labelledby="exportRangeTitle">
+      <p class="eyebrow dialog-eyebrow"><span class="eyebrow-dot"></span> DATE RANGE BACKUP</p>
+      <h2 id="exportRangeTitle">按日期段导出</h2>
+      <p>按拍摄日期筛选，起止两天都包含在内。照片与档案会打包为独立 ZIP；超过 50MB 时自动拆分。</p>
+      <div class="range-fields">
+        <label for="exportRangeFrom">开始日期<input type="date" id="exportRangeFrom" required /></label>
+        <label for="exportRangeTo">结束日期<input type="date" id="exportRangeTo" required /></label>
+      </div>
+      <p class="form-error range-error" id="exportRangeError" role="alert"></p>
+      <div class="confirm-actions">
+        <button class="btn btn-ghost" id="exportRangeCancel" type="button">取消</button>
+        <button class="btn btn-primary" id="exportRangeConfirm" type="button">导出 ZIP</button>
       </div>
     </dialog>
 
@@ -936,7 +941,7 @@
       </div>
     </dialog>
 
-    <input type="file" id="importFile" accept="application/json,.json" hidden />
+    <input type="file" id="importFile" accept=".zip,.json,application/zip,application/json" hidden />
     <div class="toasts" id="toasts" role="status" aria-live="polite" popover="manual"></div>
 
     <script type="module" src="js/app.js"></script>

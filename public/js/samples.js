@@ -1,6 +1,6 @@
 /**
- * Demo archive shared by the browser (first local run) and the node server
- * (first cloud run). Every record is flagged so it can be removed in one go.
+ * Demo archive seeded into the browser on its first local run.
+ * Every record is flagged so it can be removed in one go.
  *
  * These five demo photographs are the project owner's own plane-spotting
  * shots and are bundled for this personal archive. See CREDITS.md.
@@ -21,6 +21,7 @@ export const DEMO_ENTRIES = [
     lens: "",
     notes: "",
     photo: "assets/samples/user-01.jpg",
+    photoSize: 295872,
     demo: true,
     createdAt: "2026-09-12T12:00:00+08:00",
     updatedAt: "2026-09-12T12:00:00+08:00",
@@ -40,6 +41,7 @@ export const DEMO_ENTRIES = [
     lens: "",
     notes: "",
     photo: "assets/samples/user-02.jpg",
+    photoSize: 142094,
     demo: true,
     createdAt: "2026-08-14T17:10:00+08:00",
     updatedAt: "2026-08-14T17:10:00+08:00",
@@ -59,6 +61,7 @@ export const DEMO_ENTRIES = [
     lens: "",
     notes: "",
     photo: "assets/samples/user-03.jpg",
+    photoSize: 84685,
     demo: true,
     createdAt: "2026-10-01T11:20:00+08:00",
     updatedAt: "2026-10-01T11:20:00+08:00",
@@ -78,6 +81,7 @@ export const DEMO_ENTRIES = [
     lens: "",
     notes: "",
     photo: "assets/samples/user-04.jpg",
+    photoSize: 120845,
     demo: true,
     createdAt: "2026-08-14T16:10:00+08:00",
     updatedAt: "2026-08-14T16:10:00+08:00",
@@ -97,6 +101,7 @@ export const DEMO_ENTRIES = [
     lens: "",
     notes: "厦门高崎机场的最后一个夏天\n\nXiamen Gaoqi Airport's Last Summer",
     photo: "assets/samples/user-05.jpg",
+    photoSize: 357484,
     demo: true,
     createdAt: "2026-07-22T12:00:00+08:00",
     updatedAt: "2026-07-22T12:00:00+08:00",
