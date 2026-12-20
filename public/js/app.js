@@ -28,22 +28,13 @@ const PREFS = {
 };
 
 const MAX_BATCH = 20;
-const DEFAULT_TIMEZONE = "Asia/Shanghai";
-const EXIF_ZONES = {
-  "Asia/Shanghai": "北京时间",
-  "Asia/Tokyo": "东京",
-  "Asia/Seoul": "首尔",
-  "Asia/Singapore": "新加坡",
-  "Asia/Bangkok": "曼谷",
-  "Asia/Dubai": "迪拜",
-  UTC: "UTC",
-  "Europe/London": "伦敦",
-  "Europe/Paris": "巴黎",
-  "America/New_York": "纽约",
-  "America/Los_Angeles": "洛杉矶",
-  "Australia/Sydney": "悉尼",
-  "Pacific/Auckland": "奥克兰",
-};
+const DEFAULT_TIMEZONE = "+08:00";
+const OFFSET_CHOICES = (() => {
+  const values = new Set();
+  for (let minutes = -12 * 60; minutes <= 14 * 60; minutes += 30) values.add(minutes);
+  for (const minutes of [345, 525, 765]) values.add(minutes);
+  return [...values].sort((a, b) => a - b);
+})();
 const EXIF_PICK = [
   "Make",
   "Model",
@@ -64,6 +55,8 @@ const ENTRY_STORE = "entries";
 const PHOTO_STORE = "photos";
 const META_STORE = "meta";
 const SAMPLE_VERSION = 3;
+const TYPE_LIBRARY_META = "aircraftTypeLibrary";
+const PHOTO_HYDRATION_BATCH = 4;
 
 const CHART_COLORS = [
   "#d6ff66",
@@ -84,6 +77,9 @@ const state = {
   sort: "newest",
   view: "grid",
   pageView: "archive",
+  typeLibrary: [...AIRCRAFT_TYPES],
+  archiveBytes: 0,
+  archiveSerials: new Map(),
   airlineSuggestions: [],
   airlineActiveIndex: -1,
   editingId: null,
@@ -122,6 +118,8 @@ const state = {
 const ui = {};
 let dbPromise = null;
 const runtimePhotoUrls = new Set();
+let photoHydrationGeneration = 0;
+let photoHydrationTimer = 0;
 
 /* ---------- Tiny helpers ---------- */
 
@@ -280,8 +278,26 @@ function zoneOffsetForWallTime(wallTime, timeZone) {
   }
 }
 
-function timezoneLabel(timeZone) {
-  return EXIF_ZONES[timeZone] || timeZone || "UTC";
+function normalizeOffsetChoice(value) {
+  const fixed = normalizeOffset(value);
+  if (fixed) return fixed;
+  if (typeof value === "string" && value.includes("/")) {
+    return zoneOffsetForWallTime(localDatetimeValue(), value);
+  }
+  return "";
+}
+
+function timezoneLabel(value) {
+  const offset = normalizeOffsetChoice(value) || DEFAULT_TIMEZONE;
+  return `UTC${offset}`;
+}
+
+function populateTimezoneOptions() {
+  if (!ui.exifTimezone) return;
+  ui.exifTimezone.innerHTML = OFFSET_CHOICES.map((minutes) => {
+    const offset = formatOffset(minutes);
+    return `<option value="${offset}">UTC${offset}</option>`;
+  }).join("");
 }
 
 function parseExifDate(value) {
@@ -351,11 +367,8 @@ function normalizeExif(raw, timeZone) {
   const exifOffset = date
     ? normalizeOffset(raw?.OffsetTimeOriginal || raw?.OffsetTime)
     : "";
-  const selectedZone = timeZone || DEFAULT_TIMEZONE;
-  const resolvedOffset =
-    exifOffset ||
-    zoneOffsetForWallTime(date?.wall || localDatetimeValue(), selectedZone) ||
-    "";
+  const selectedOffset = normalizeOffsetChoice(timeZone) || DEFAULT_TIMEZONE;
+  const resolvedOffset = exifOffset || selectedOffset;
   const device = formatDevice(raw?.Make, raw?.Model);
   const lens = formatLens(raw?.LensModel || raw?.LensInfo, raw?.FocalLength, raw?.FocalLengthIn35mmFormat);
   const missing = [];
@@ -364,13 +377,13 @@ function normalizeExif(raw, timeZone) {
   if (!lens) missing.push("镜头信息");
   const zoneText = exifOffset
     ? `EXIF 时区 ${exifOffset}`
-    : `${timezoneLabel(selectedZone)} ${resolvedOffset || "UTC+8"}`;
+    : `按 UTC${selectedOffset} 解读`;
   return {
     ok: Boolean(date || device || lens),
     date,
     offset: resolvedOffset,
     offsetSource: exifOffset ? "exif" : "zone",
-    timezone: exifOffset ? "" : selectedZone,
+    timezone: exifOffset ? "" : selectedOffset,
     device,
     lens,
     missing,
@@ -517,6 +530,176 @@ function byteSizeOf(entries) {
   }
 }
 
+function buildArchiveSerials(entries = state.entries) {
+  const ordered = [...entries].sort(
+    (a, b) =>
+      (parseShotAt(a.shotAt)?.getTime() || 0) -
+        (parseShotAt(b.shotAt)?.getTime() || 0) ||
+      (parseShotAt(a.createdAt)?.getTime() || 0) -
+        (parseShotAt(b.createdAt)?.getTime() || 0) ||
+      a.id.localeCompare(b.id),
+  );
+  return new Map(ordered.map((entry, index) => [entry.id, index + 1]));
+}
+
+function refreshArchiveSerials() {
+  state.archiveSerials = buildArchiveSerials(state.entries);
+}
+
+function addArchiveBytes(entries) {
+  const list = Array.isArray(entries) ? entries : [entries];
+  for (const entry of list) {
+    if (entry) state.archiveBytes += byteSizeOf([entry]);
+  }
+}
+
+function replaceArchiveBytes(previous, next) {
+  if (previous) state.archiveBytes -= byteSizeOf([previous]);
+  if (next) state.archiveBytes += byteSizeOf([next]);
+  if (state.archiveBytes < 0) state.archiveBytes = 0;
+}
+
+function refreshArchiveMetrics() {
+  state.archiveBytes = byteSizeOf(state.entries);
+  refreshArchiveSerials();
+}
+
+function normalizeTypeLibrary(list) {
+  const result = [];
+  const seen = new Set();
+  for (const item of Array.isArray(list) ? list : []) {
+    const value = cleanText(typeof item === "string" ? item : "", 120);
+    const key = value.toLowerCase();
+    if (!value || seen.has(key)) continue;
+    seen.add(key);
+    result.push(value);
+  }
+  return result;
+}
+
+async function loadTypeLibrary() {
+  const stored = await idbGetMeta(TYPE_LIBRARY_META);
+  return Array.isArray(stored)
+    ? normalizeTypeLibrary(stored)
+    : normalizeTypeLibrary([
+        ...AIRCRAFT_TYPES,
+        ...state.entries.map((entry) => entry.aircraftType),
+      ]);
+}
+
+async function saveTypeLibrary() {
+  await idbSetMeta(TYPE_LIBRARY_META, [...state.typeLibrary]);
+}
+
+function typeUsage(type) {
+  const key = cleanText(type, 120).toLowerCase();
+  return state.entries.filter(
+    (entry) => cleanText(entry.aircraftType, 120).toLowerCase() === key,
+  );
+}
+
+function renderTypeLibrary() {
+  if (!ui.typeLibraryList) return;
+  const total = state.typeLibrary.length;
+  ui.typeLibraryCount.textContent = pad(total);
+  ui.typeLibraryEmpty.hidden = total > 0;
+  ui.typeLibraryList.innerHTML = state.typeLibrary
+    .map((type) => {
+      const used = typeUsage(type).length;
+      return `<li class="type-library-row">
+        <span class="type-library-name">${escapeHtml(type)}</span>
+        <span class="type-library-usage${used ? " is-used" : ""}">${
+          used ? `${used} 条档案` : "未使用"
+        }</span>
+        <button class="type-library-delete" type="button" data-type-delete="${escapeAttr(
+          type,
+        )}" aria-label="删除机型 ${escapeAttr(type)}" title="删除词条">
+          <svg class="icon"><use href="#i-trash" /></svg>
+        </button>
+      </li>`;
+    })
+    .join("");
+}
+
+function openTypeLibrary() {
+  renderTypeLibrary();
+  ui.typeLibraryInput.value = "";
+  ui.typeLibraryError.textContent = "";
+  openDialog(ui.typeLibraryDialog);
+  requestAnimationFrame(() => ui.typeLibraryDialog.focus({ preventScroll: true }));
+}
+
+async function addTypeLibraryEntry(event) {
+  event.preventDefault();
+  const value = cleanText(ui.typeLibraryInput.value, 120);
+  if (!value) {
+    ui.typeLibraryError.textContent = "请输入机型名称。";
+    ui.typeLibraryInput.focus();
+    return;
+  }
+  if (state.typeLibrary.some((item) => item.toLowerCase() === value.toLowerCase())) {
+    ui.typeLibraryError.textContent = "机型库中已有这个机型。";
+    ui.typeLibraryInput.focus();
+    ui.typeLibraryInput.select();
+    return;
+  }
+  const next = [...state.typeLibrary, value];
+  try {
+    const previous = state.typeLibrary;
+    state.typeLibrary = next;
+    await saveTypeLibrary();
+    renderTypeLibrary();
+    ui.typeLibraryInput.value = "";
+    ui.typeLibraryError.textContent = "";
+    showToast(`已添加机型 ${value}`, "success");
+  } catch (error) {
+    state.typeLibrary = state.typeLibrary.filter((item) => item !== value);
+    ui.typeLibraryError.textContent = "保存机型库失败，请检查浏览器存储空间后重试。";
+    console.error(error);
+  }
+}
+
+async function requestDeleteTypeLibraryEntry(type) {
+  const current = state.typeLibrary.find(
+    (item) => item.toLowerCase() === String(type || "").toLowerCase(),
+  );
+  if (!current) return;
+  const used = typeUsage(current);
+  const examples = used
+    .slice(0, 8)
+    .map((entry) => {
+      const registration = entry.registration || "未填写注册号";
+      const date = String(entry.shotAt || "").slice(0, 10);
+      return date ? `${registration}（${date}）` : registration;
+    })
+    .join("、");
+  const message = used.length
+    ? `有 ${used.length} 条档案正在使用这个机型：${examples}${
+        used.length > 8 ? ` 等 ${used.length} 条` : ""
+      }。\n删除只影响机型填写建议，不会修改或删除这些档案，也不会删除照片。已保存的档案仍会显示「${current}」，之后仍可手动填写。\n确认删除这个机型词条吗？`
+    : `「${current}」目前没有被任何档案使用。删除后，它将不再出现在机型建议中，之后仍可手动填写。\n确认删除这个机型词条吗？`;
+  const ok = await confirmAction({
+    title: used.length ? "删除正在使用的机型？" : "删除机型词条？",
+    message,
+    confirmLabel: "删除词条",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await saveTypeLibraryFrom(state.typeLibrary.filter((item) => item !== current));
+    renderTypeLibrary();
+    showToast(`已删除机型 ${current}`, "success");
+  } catch (error) {
+    ui.typeLibraryError.textContent = "删除机型失败，请检查浏览器存储空间后重试。";
+    console.error(error);
+  }
+}
+
+async function saveTypeLibraryFrom(next) {
+  await idbSetMeta(TYPE_LIBRARY_META, [...next]);
+  state.typeLibrary = next;
+}
+
 
 
 /* ---------- IndexedDB local vault ---------- */
@@ -570,6 +753,102 @@ function releaseRuntimePhotoUrl(url) {
   if (!url || !url.startsWith("blob:") || !runtimePhotoUrls.has(url)) return;
   URL.revokeObjectURL(url);
   runtimePhotoUrls.delete(url);
+}
+
+function stopPhotoHydration() {
+  photoHydrationGeneration += 1;
+  if (photoHydrationTimer) {
+    clearTimeout(photoHydrationTimer);
+    photoHydrationTimer = 0;
+  }
+}
+
+function updateLoadedPhotoUI(entry) {
+  const photo = safePhoto(entry?.photo);
+  if (!photo) return;
+  const card = [...ui.archiveGrid.querySelectorAll(".aircraft-card")].find(
+    (element) => element.dataset.id === entry.id,
+  );
+  if (card) {
+    const media = card.querySelector(".card-media");
+    let image = media.querySelector("img");
+    if (!image) {
+      image = document.createElement("img");
+      image.loading = "lazy";
+      image.decoding = "async";
+      media.insertBefore(image, media.querySelector(".card-tags"));
+    }
+    if (image.getAttribute("src") !== photo) image.src = photo;
+    image.alt = `${entry.registration} ${entry.aircraftType || ""}`.trim();
+  }
+  if (state.featureEntry?.id === entry.id) {
+    if (ui.featureImage.getAttribute("src") !== photo) ui.featureImage.src = photo;
+    ui.featureImage.alt = `${entry.registration} ${entry.aircraftType || ""}`.trim();
+    ui.featureImage.hidden = false;
+    ui.featurePlaceholder.hidden = true;
+  }
+  if (state.detailId === entry.id && state.detailList[state.detailIndex]?.id === entry.id) {
+    if (ui.detailImage.getAttribute("src") !== photo) ui.detailImage.src = photo;
+    if (ui.detailPhotoBg.getAttribute("src") !== photo) ui.detailPhotoBg.src = photo;
+    ui.detailImage.alt = `${entry.registration} ${entry.aircraftType || ""}`.trim();
+    ui.detailImage.hidden = false;
+    ui.detailPhotoBg.hidden = false;
+    ui.detailPhotoEmpty.hidden = true;
+  }
+}
+
+async function hydratePhotoEntry(entry, generation) {
+  if (!entry?.photoId || safePhoto(entry.photo)) return;
+  const before = byteSizeOf([entry]);
+  let record = null;
+  try {
+    record = await idbPhotoGet(entry.photoId);
+  } catch {
+    return;
+  }
+  if (generation !== photoHydrationGeneration) return;
+  if (!state.entries.some((item) => item.id === entry.id && item.photoId === entry.photoId)) {
+    return;
+  }
+  if (!record?.blob?.size) {
+    entry.photoSize = 0;
+    return;
+  }
+  entry.photo = makeRuntimePhotoUrl(record.blob);
+  entry.photoSize = Number(record.size) || record.blob.size || entry.photoSize;
+  entry.photoMime = record.mime || record.blob.type || entry.photoMime;
+  state.archiveBytes = Math.max(0, state.archiveBytes + byteSizeOf([entry]) - before);
+  updateLoadedPhotoUI(entry);
+}
+
+function startPhotoHydration() {
+  stopPhotoHydration();
+  const generation = photoHydrationGeneration;
+  const ordered = sortEntries(state.entries, "newest").filter(
+    (entry) => entry.photoId && !safePhoto(entry.photo),
+  );
+  if (!ordered.length) return;
+  let index = 0;
+  const step = async () => {
+    if (generation !== photoHydrationGeneration) return;
+    const batch = ordered.slice(index, index + PHOTO_HYDRATION_BATCH);
+    index += batch.length;
+    await Promise.all(
+      batch.map((entry) =>
+        hydratePhotoEntry(entry, generation).catch(() => {
+          /* keep the metadata available if one photo fails to load */
+        }),
+      ),
+    );
+    if (generation !== photoHydrationGeneration) return;
+    renderDataPanel();
+    if (index < ordered.length) {
+      photoHydrationTimer = window.setTimeout(step, 24);
+    } else {
+      photoHydrationTimer = 0;
+    }
+  };
+  photoHydrationTimer = window.setTimeout(step, 0);
 }
 
 function dataUrlToBlob(dataUrl) {
@@ -667,6 +946,16 @@ async function hydrateLocalEntries(rawEntries) {
     if (entry) out.push(entry);
   }
   return out;
+}
+
+function metadataEntry(raw) {
+  const entry = sanitizeEntry(raw);
+  if (!entry) return null;
+  if (entry.photo.startsWith("idb:")) {
+    entry.photoId = entry.photoId || entry.photo.slice(4);
+    entry.photo = "";
+  }
+  return entry;
 }
 
 async function idbGetAll() {
@@ -817,7 +1106,7 @@ async function localList() {
     }
   }
   if (migrated) entries = await idbGetAll();
-  return hydrateLocalEntries(entries);
+  return entries.map(metadataEntry).filter(Boolean);
 }
 
 async function localRaw() {
@@ -836,6 +1125,8 @@ function friendlyStorageError(error) {
 async function init() {
   cacheDom();
   bindEvents();
+  populateTimezoneOptions();
+  ui.exifTimezone.value = DEFAULT_TIMEZONE;
   setupComboFields();
   setupDatePicker();
 
@@ -854,11 +1145,18 @@ async function init() {
     state.entries = [];
     showToast(error.message || "读取档案失败", "error");
   }
+  try {
+    state.typeLibrary = await loadTypeLibrary();
+  } catch {
+    state.typeLibrary = normalizeTypeLibrary(AIRCRAFT_TYPES);
+  }
+  refreshArchiveMetrics();
 
   syncStorageUI();
   renderAll();
   switchView(location.hash === "#stats" ? "stats" : "archive", { scroll: false });
   document.body.classList.add("is-ready");
+  startPhotoHydration();
 }
 
 function cacheDom() {
@@ -875,6 +1173,9 @@ function cacheDom() {
   ui.spotDonut = $("spotDonut");
   ui.airportLegend = $("airportLegend");
   ui.spotLegend = $("spotLegend");
+  ui.statsAirlineDonut = $("airlineDonut");
+  ui.statsAirlineLegend = $("airlineLegend");
+  ui.airlineChartMeta = $("airlineChartMeta");
   ui.storagePill = $("storagePill");
   ui.storageDot = $("storageDot");
   ui.storagePillText = $("storagePillText");
@@ -885,6 +1186,7 @@ function cacheDom() {
   ui.featureCard = $("featureCard");
   ui.featureImage = $("featureImage");
   ui.featurePlaceholder = $("featurePlaceholder");
+  ui.featurePlaceholderText = $("featurePlaceholderText");
   ui.featureIndex = $("featureIndex");
   ui.featureReg = $("featureReg");
   ui.featureType = $("featureType");
@@ -1002,6 +1304,7 @@ function cacheDom() {
   ui.detailImage = $("detailImage");
   ui.detailPhotoBg = $("detailPhotoBg");
   ui.detailPhotoEmpty = $("detailPhotoEmpty");
+  ui.detailPhotoEmptyText = $("detailPhotoEmptyText");
   ui.detailPhotoNo = $("detailPhotoNo");
   ui.detailReg = $("detailReg");
   ui.detailType = $("detailType");
@@ -1042,6 +1345,14 @@ function cacheDom() {
   ui.exportRangeError = $("exportRangeError");
   ui.exportRangeCancel = $("exportRangeCancel");
   ui.exportRangeConfirm = $("exportRangeConfirm");
+  ui.typeLibraryDialog = $("typeLibraryDialog");
+  ui.typeLibraryBtn = $("typeLibraryBtn");
+  ui.typeLibraryForm = $("typeLibraryForm");
+  ui.typeLibraryInput = $("typeLibraryInput");
+  ui.typeLibraryError = $("typeLibraryError");
+  ui.typeLibraryCount = $("typeLibraryCount");
+  ui.typeLibraryList = $("typeLibraryList");
+  ui.typeLibraryEmpty = $("typeLibraryEmpty");
 
   ui.confirmDialog = $("confirmDialog");
   ui.confirmTitle = $("confirmTitle");
@@ -1069,6 +1380,7 @@ function syncStorageUI() {
 
 function renderAll() {
   syncStorageUI();
+  refreshArchiveSerials();
   renderStats();
   renderHero();
   renderFilterOptions();
@@ -1099,6 +1411,7 @@ function renderHero() {
     ui.featureImage.removeAttribute("src");
     ui.featureImage.alt = "";
     ui.featurePlaceholder.hidden = false;
+    ui.featurePlaceholderText.textContent = "等待第一条记录";
     ui.featureIndex.textContent = "00 / 00";
     ui.featureReg.textContent = "————";
     ui.featureType.textContent = "还没有档案";
@@ -1109,6 +1422,7 @@ function renderHero() {
   }
 
   const photo = safePhoto(latest.photo);
+  const serial = state.archiveSerials.get(latest.id) || 1;
   const typeLine = [
     latest.aircraftType,
     airlineLabel(latest),
@@ -1118,7 +1432,7 @@ function renderHero() {
     .join(" · ");
   const location = [latest.airport, latest.spot].filter(Boolean).join(" · ");
   const date = dateParts(latest.shotAt);
-  ui.featureIndex.textContent = `01 / ${pad(state.entries.length)}`;
+  ui.featureIndex.textContent = `${pad(serial)} / ${pad(state.entries.length)}`;
   ui.featureReg.textContent = latest.registration;
   ui.featureType.textContent = typeLine || "未填写机型与航司";
   ui.featureSpot.textContent = location || "未记录机位";
@@ -1139,6 +1453,9 @@ function renderHero() {
     ui.featureImage.removeAttribute("src");
     ui.featureImage.alt = "";
     ui.featurePlaceholder.hidden = false;
+    ui.featurePlaceholderText.textContent = latest.photoId
+      ? "照片载入中…"
+      : "这条档案还没有照片";
   }
 }
 
@@ -1324,9 +1641,11 @@ function setView(view) {
 
 function renderDataPanel() {
   const total = state.entries.length;
-  const photos = state.entries.filter((entry) => Boolean(safePhoto(entry.photo))).length;
+  const photos = state.entries.filter(
+    (entry) => Boolean(safePhoto(entry.photo)) || Boolean(entry.photoId),
+  ).length;
   const demos = state.entries.filter((entry) => entry.demo).length;
-  const bytes = byteSizeOf(state.entries);
+  const bytes = state.archiveBytes;
   ui.dataEntryCount.textContent = String(total);
   ui.dataPhotoCount.textContent = String(photos);
   ui.dataSize.textContent = formatBytes(bytes);
@@ -1378,6 +1697,50 @@ function distributionFor(entries, field) {
       percent: total ? (count / total) * 100 : 0,
       color: CHART_COLORS[index % CHART_COLORS.length],
     })),
+  };
+}
+
+function airlineDistribution(entries) {
+  const known = new Map();
+  let unknown = 0;
+  for (const entry of entries) {
+    const code = cleanText(entry.airlineCode, 8).toUpperCase();
+    const name = code ? airlineNameForCode(code) : "";
+    if (code && name) {
+      known.set(code, (known.get(code) || 0) + 1);
+    } else {
+      unknown += 1;
+    }
+  }
+  const sorted = [...known.entries()].sort(
+    (a, b) =>
+      b[1] - a[1] ||
+      a[0].localeCompare(b[0], "en", { numeric: true }),
+  );
+  const top = sorted.slice(0, 6);
+  const hiddenCount = sorted.slice(6).reduce((sum, [, count]) => sum + count, 0);
+  const others = unknown + hiddenCount;
+  const total = entries.length;
+  const items = top.map(([code, count], index) => ({
+    name: `${code} · ${airlineNameForCode(code)}`,
+    count,
+    percent: total ? (count / total) * 100 : 0,
+    color: CHART_COLORS[index % CHART_COLORS.length],
+  }));
+  if (others) {
+    items.push({
+      name: "其他（Others）",
+      count: others,
+      percent: total ? (others / total) * 100 : 0,
+      color: "#8d9789",
+    });
+  }
+  return {
+    total,
+    unique: sorted.length,
+    knownCount: known.size,
+    otherCount: others,
+    items,
   };
 }
 
@@ -1440,15 +1803,11 @@ function renderStatsView() {
   if (!ui.statsView) return;
   const airports = distributionFor(state.entries, "airport");
   const spots = distributionFor(state.entries, "spot");
-  const airlines = new Set(
-    state.entries
-      .map((entry) => entry.airlineCode || entry.airline)
-      .filter(Boolean),
-  );
+  const airlines = airlineDistribution(state.entries);
   ui.statsTotal.textContent = pad(state.entries.length);
   ui.statsAirportCount.textContent = pad(airports.unique);
   ui.statsSpotCount.textContent = pad(spots.unique);
-  ui.statsAirlineCount.textContent = pad(airlines.size);
+  ui.statsAirlineCount.textContent = pad(airlines.unique);
   renderDistributionChart(
     ui.airportDonut,
     ui.airportLegend,
@@ -1457,6 +1816,16 @@ function renderStatsView() {
     "机场",
   );
   renderDistributionChart(ui.spotDonut, ui.spotLegend, ui.spotChartMeta, spots, "机位");
+  renderDistributionChart(
+    ui.statsAirlineDonut,
+    ui.statsAirlineLegend,
+    ui.airlineChartMeta,
+    airlines,
+    "航司",
+  );
+  if (ui.airlineChartMeta && airlines.otherCount) {
+    ui.airlineChartMeta.textContent = `${airlines.unique} 个航司 · 含其他`;
+  }
 }
 
 function switchView(view, { scroll = true } = {}) {
@@ -1728,7 +2097,7 @@ const COMBO_DEFS = [
     input: "aircraftType",
     panel: "aircraftTypeSuggest",
     list: "aircraftTypeSuggestList",
-    values: AIRCRAFT_TYPES,
+    managedOnly: true,
     entryKey: "aircraftType",
   },
   {
@@ -1783,6 +2152,9 @@ const COMBO_DEFS = [
 ];
 
 function comboValues(config) {
+  if (config.key === "aircraftType") {
+    return [...new Set(state.typeLibrary)];
+  }
   const fromEntries = state.entries
     .map((entry) => cleanText(entry[config.entryKey], 160))
     .filter(Boolean);
@@ -2117,13 +2489,14 @@ function setLiveryChoice(enabled, { focus = false } = {}) {
 
 function blankBatchFields(exif, timeZone) {
   const now = localDatetimeValue();
+  const selectedOffset = normalizeOffsetChoice(timeZone) || DEFAULT_TIMEZONE;
   return {
     registration: "",
     aircraftType: "",
     airlineCode: "",
     shotAt: exif?.date?.wall || now,
-    shotOffset: exif?.offset || zoneOffsetForWallTime(now, timeZone),
-    shotTimezone: exif ? exif.timezone || "" : timeZone,
+    shotOffset: exif?.offset || selectedOffset,
+    shotTimezone: exif ? exif.timezone || "" : selectedOffset,
     offsetSource: exif?.offsetSource || "zone",
     airport: "",
     spot: "",
@@ -2379,8 +2752,10 @@ function readFormFields() {
   const shotAt = readShotAtValue();
   if (state.formOffsetSource === "zone" && state.formShotTimezone && shotAt) {
     state.formShotOffset =
-      zoneOffsetForWallTime(shotAt, state.formShotTimezone) ||
-      state.formShotOffset;
+      normalizeOffsetChoice(state.formShotTimezone) ||
+      state.formShotOffset ||
+      DEFAULT_TIMEZONE;
+    state.formShotTimezone = state.formShotOffset;
   }
   return {
     registration: ui.registration.value.trim().toUpperCase(),
@@ -2640,6 +3015,7 @@ async function saveBatchEntries(event) {
     }
 
     state.entries.unshift(...saved);
+    addArchiveBytes(saved);
     state.formDirty = false;
     state.saving = false;
     closeDialog(ui.entryDialog);
@@ -2649,6 +3025,7 @@ async function saveBatchEntries(event) {
   } catch (error) {
     if (saved.length) {
       state.entries.unshift(...saved);
+      addArchiveBytes(saved);
       state.batch.items = state.batch.items.filter((item) => !savedKeys.has(item.key));
       state.batch.index = state.batch.items.length ? 0 : -1;
       renderAll();
@@ -2699,7 +3076,7 @@ async function handleBatchFiles(fileList) {
     });
     if (!ok) return;
   }
-  const timeZone = ui.exifTimezone.value || DEFAULT_TIMEZONE;
+  const timeZone = normalizeOffsetChoice(ui.exifTimezone.value) || DEFAULT_TIMEZONE;
   writePref(PREFS.timezone, timeZone);
   state.batch = {
     active: true,
@@ -2724,7 +3101,7 @@ async function handleBatchFiles(fileList) {
   state.editingId = null;
   state.pendingPhoto = "";
   state.formDirty = true;
-  state.formShotOffset = zoneOffsetForWallTime(localDatetimeValue(), timeZone);
+  state.formShotOffset = timeZone;
   state.formShotTimezone = timeZone;
   state.formOffsetSource = "zone";
   ui.entryForm.reset();
@@ -2739,7 +3116,7 @@ async function handleBatchFiles(fileList) {
   await processBatchItems();
 }
 
-function openEntryDialog(entry = null) {
+async function openEntryDialog(entry = null) {
   if (detailDialogOpen()) {
     state.returnToDetailId = entry?.id || state.detailId || null;
     ui.detailDialog.close();
@@ -2747,6 +3124,9 @@ function openEntryDialog(entry = null) {
     state.returnToDetailId = null;
   }
 
+  if (entry?.photoId && !safePhoto(entry.photo)) {
+    await hydratePhotoEntry(entry, photoHydrationGeneration);
+  }
   state.editingId = entry?.id || null;
   state.pendingPhoto = entry?.photo ? safePhoto(entry.photo) : "";
   state.pendingPhotoBlob = null;
@@ -2757,20 +3137,27 @@ function openEntryDialog(entry = null) {
   state.lastExif = null;
   state.shotAtTouched = Boolean(entry);
   const storedZone = readPref(PREFS.timezone);
-  const preferredZone = EXIF_ZONES[storedZone]
-    ? storedZone
-    : state.batch.timezone || DEFAULT_TIMEZONE;
+  const preferredZone =
+    normalizeOffsetChoice(storedZone) ||
+    normalizeOffsetChoice(state.batch.timezone) ||
+    DEFAULT_TIMEZONE;
   const activeZone =
-    EXIF_ZONES[entry?.shotTimezone] ? entry.shotTimezone : preferredZone;
+    normalizeOffsetChoice(entry?.shotTimezone) ||
+    normalizeOffset(entry?.shotOffset) ||
+    preferredZone;
   ui.exifTimezone.value = activeZone;
-  state.formShotTimezone = entry
-    ? entry.shotTimezone || (entry.shotOffset ? "" : preferredZone)
-    : preferredZone;
+  const entryOffsetSource = entry
+    ? entry.shotTimezone
+      ? "zone"
+      : entry.shotOffset
+        ? "exif"
+        : "zone"
+    : "zone";
+  state.formShotTimezone =
+    entryOffsetSource === "exif" ? "" : activeZone;
   state.formShotOffset =
-    entry?.shotOffset ||
-    zoneOffsetForWallTime(entry?.shotAt || localDatetimeValue(), activeZone) ||
-    "";
-  state.formOffsetSource = entry?.shotOffset ? "exif" : "zone";
+    normalizeOffset(entry?.shotOffset) || activeZone;
+  state.formOffsetSource = entryOffsetSource;
   resetBatchMode();
   clearFormErrors();
   hideAirlineSuggestions();
@@ -2978,7 +3365,7 @@ async function handlePhotoFile(file) {
   try {
     const exif = await readPhotoExif(
       file,
-      ui.exifTimezone.value || DEFAULT_TIMEZONE,
+      normalizeOffsetChoice(ui.exifTimezone.value) || DEFAULT_TIMEZONE,
     );
     state.lastExif = exif;
     const result = await compressImage(file);
@@ -3045,8 +3432,10 @@ async function saveEntry(event) {
   const specialLivery = Boolean(state.formSpecialLivery);
   const shotOffset =
     state.formOffsetSource === "zone" && state.formShotTimezone
-      ? zoneOffsetForWallTime(shotAt, state.formShotTimezone) || state.formShotOffset
-      : state.formShotOffset;
+      ? normalizeOffsetChoice(state.formShotTimezone) ||
+        state.formShotOffset ||
+        DEFAULT_TIMEZONE
+      : state.formShotOffset || DEFAULT_TIMEZONE;
   const fields = {
     registration,
     aircraftType: ui.aircraftType.value.trim(),
@@ -3117,6 +3506,7 @@ async function saveEntry(event) {
       state.entries = state.entries.map((entry) =>
         entry.id === saved.id ? saved : entry,
       );
+      replaceArchiveBytes(existing, saved);
     } else {
       const candidate = sanitizeEntry({
         ...fields,
@@ -3132,6 +3522,7 @@ async function saveEntry(event) {
         throw friendlyStorageError(error);
       });
       state.entries.unshift(saved);
+      addArchiveBytes(saved);
     }
 
     state.formDirty = false;
@@ -3205,10 +3596,9 @@ function renderDetail() {
   ui.detailLens.textContent = entry.lens || "—";
   ui.detailNotes.textContent = entry.notes || "";
   ui.detailDemo.hidden = !entry.demo;
-  ui.detailPhotoNo.textContent = pad(state.detailIndex + 1);
-  ui.detailPosition.textContent = `${pad(state.detailIndex + 1)} / ${pad(
-    state.detailList.length,
-  )}`;
+  const serial = state.archiveSerials.get(entry.id) || 1;
+  ui.detailPhotoNo.textContent = pad(serial);
+  ui.detailPosition.textContent = `${pad(serial)} / ${pad(state.entries.length)}`;
   ui.prevEntryBtn.disabled = state.detailIndex <= 0;
   ui.nextEntryBtn.disabled = state.detailIndex >= state.detailList.length - 1;
 
@@ -3226,6 +3616,9 @@ function renderDetail() {
     ui.detailPhotoBg.removeAttribute("src");
     ui.detailPhotoBg.hidden = true;
     ui.detailPhotoEmpty.hidden = false;
+    if (ui.detailPhotoEmptyText) {
+      ui.detailPhotoEmptyText.textContent = entry.photoId ? "照片载入中…" : "NO PHOTOGRAPH";
+    }
   }
   ui.detailScroll.scrollTop = 0;
 }
@@ -3260,6 +3653,7 @@ async function deleteCurrentEntry() {
   try {
     await idbDeleteEntry(entry);
     state.entries = state.entries.filter((item) => item.id !== entry.id);
+    replaceArchiveBytes(entry, null);
     state.detailList = state.detailList.filter((item) => item.id !== entry.id);
     if (!state.detailList.length) {
       closeDetailDialog();
@@ -3750,9 +4144,12 @@ async function importBackupFile(file) {
       throw friendlyStorageError(error);
     });
     await idbSetMeta("seeded", true);
+    stopPhotoHydration();
     releaseRuntimePhotoUrls();
     state.entries = await localList();
+    refreshArchiveMetrics();
     renderAll();
+    startPhotoHydration();
     showToast(`已导入 ${items.length} 条档案`, "success");
     if (missingItems.length) {
       const names = missingItems
@@ -3776,9 +4173,12 @@ async function refreshData({ silent = false } = {}) {
   if (state.busy) return;
   setDataBusy(true, "正在重新载入…");
   try {
+    stopPhotoHydration();
     releaseRuntimePhotoUrls();
     state.entries = await localList();
+    refreshArchiveMetrics();
     renderAll();
+    startPhotoHydration();
     if (!silent) showToast("已重新载入当前档案", "success");
   } catch (error) {
     showToast(error.message || "重新载入失败", "error");
@@ -3804,8 +4204,12 @@ async function removeDemos() {
     await idbReplaceAll(next).catch((error) => {
       throw friendlyStorageError(error);
     });
-    state.entries = next;
+    stopPhotoHydration();
+    releaseRuntimePhotoUrls();
+    state.entries = await localList();
+    refreshArchiveMetrics();
     renderAll();
+    startPhotoHydration();
     showToast(`已移除 ${demos.length} 条示例档案`, "success");
   } catch (error) {
     showToast(error.message || "移除示例失败", "error");
@@ -3826,8 +4230,10 @@ async function clearAllData() {
   try {
     await idbClear();
     await idbSetMeta("seeded", true);
+    stopPhotoHydration();
     releaseRuntimePhotoUrls();
     state.entries = [];
+    refreshArchiveMetrics();
     state.query = "";
     state.spot = "";
     state.onlyLivery = false;
@@ -3967,7 +4373,7 @@ function bindEvents() {
       ui.shotAtError.textContent = "";
       if (state.formOffsetSource === "zone" && state.formShotTimezone) {
         state.formShotOffset =
-          zoneOffsetForWallTime(readShotAtValue(), state.formShotTimezone) ||
+          normalizeOffsetChoice(state.formShotTimezone) ||
           state.formShotOffset;
       }
     }
@@ -4052,10 +4458,9 @@ function bindEvents() {
     state.pendingPhotoMime = "";
     state.lastExif = null;
     state.formOffsetSource = "zone";
-    state.formShotTimezone = ui.exifTimezone.value || DEFAULT_TIMEZONE;
-    state.formShotOffset =
-      zoneOffsetForWallTime(readShotAtValue(), state.formShotTimezone) ||
-      state.formShotOffset;
+    state.formShotTimezone =
+      normalizeOffsetChoice(ui.exifTimezone.value) || DEFAULT_TIMEZONE;
+    state.formShotOffset = state.formShotTimezone;
     ui.exifBanner.hidden = true;
     ui.shotAtHint.hidden = true;
     markFormDirty();
@@ -4089,20 +4494,17 @@ function bindEvents() {
     handleBatchFiles(files);
   });
   ui.exifTimezone.addEventListener("change", () => {
-    const value = ui.exifTimezone.value || DEFAULT_TIMEZONE;
+    const value = normalizeOffsetChoice(ui.exifTimezone.value) || DEFAULT_TIMEZONE;
     writePref(PREFS.timezone, value);
     state.batch.timezone = value;
     if (!state.batch.active && state.formOffsetSource !== "exif") {
       state.formShotTimezone = value;
       state.formOffsetSource = "zone";
-      state.formShotOffset =
-        zoneOffsetForWallTime(readShotAtValue(), value) || state.formShotOffset;
+      state.formShotOffset = value;
       if (state.lastExif && state.lastExif.offsetSource === "zone") {
-        state.lastExif.offset =
-          zoneOffsetForWallTime(state.lastExif.date?.wall || readShotAtValue(), value) ||
-          state.lastExif.offset;
+        state.lastExif.offset = value;
         state.lastExif.timezone = value;
-        state.lastExif.zoneText = `${timezoneLabel(value)} ${state.lastExif.offset}`;
+        state.lastExif.zoneText = `按 UTC${value} 解读`;
         state.formShotOffset = state.lastExif.offset;
         renderExifBanner(state.lastExif);
       }
@@ -4154,6 +4556,15 @@ function bindEvents() {
   ui.removeDemoBtn.addEventListener("click", removeDemos);
   ui.clearAllBtn.addEventListener("click", clearAllData);
   ui.clearDemoBtn.addEventListener("click", removeDemos);
+  ui.typeLibraryBtn.addEventListener("click", openTypeLibrary);
+  ui.typeLibraryForm.addEventListener("submit", addTypeLibraryEntry);
+  ui.typeLibraryList.addEventListener("click", (event) => {
+    const remove = event.target.closest("[data-type-delete]");
+    if (remove) requestDeleteTypeLibraryEntry(remove.dataset.typeDelete);
+  });
+  ui.typeLibraryInput.addEventListener("input", () => {
+    ui.typeLibraryError.textContent = "";
+  });
 
   ui.confirmCancel.addEventListener("click", () => resolveConfirm(false));
   ui.confirmOk.addEventListener("click", () => resolveConfirm(true));
@@ -4183,6 +4594,7 @@ function bindEvents() {
     ui.entryDialog,
     ui.detailDialog,
     ui.dataDialog,
+    ui.typeLibraryDialog,
     ui.exportRangeDialog,
     ui.noticeDialog,
   ]) {

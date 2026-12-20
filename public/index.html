@@ -127,7 +127,7 @@
               <img id="featureImage" alt="" />
               <span class="feature-placeholder" id="featurePlaceholder">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plane" /></svg>
-                <span>等待第一条记录</span>
+                <span id="featurePlaceholderText">等待第一条记录</span>
               </span>
             </span>
             <span class="feature-shade" aria-hidden="true"></span>
@@ -232,7 +232,7 @@
           <p class="eyebrow"><span class="eyebrow-dot"></span> FLIGHT DATA</p>
           <div class="stats-heading">
             <h1 id="statsTitle">拍摄分布</h1>
-            <p>所有已保存架次的机场与机位占比，看看你最常守在哪一片天空。</p>
+            <p>所有已保存架次的机场、机位与航司占比，看看你最常守在哪一片天空。</p>
           </div>
         </header>
 
@@ -285,6 +285,20 @@
             <div class="chart-content">
               <div class="donut-wrap" id="spotDonut"></div>
               <ol class="chart-legend" id="spotLegend"></ol>
+            </div>
+          </article>
+
+          <article class="chart-card" aria-labelledby="airlineChartTitle">
+            <header class="chart-head">
+              <div>
+                <p class="chart-kicker">AIRLINES</p>
+                <h2 id="airlineChartTitle">航司占比</h2>
+              </div>
+              <span class="chart-meta" id="airlineChartMeta">0 个航司</span>
+            </header>
+            <div class="chart-content">
+              <div class="donut-wrap" id="airlineDonut"></div>
+              <ol class="chart-legend" id="airlineLegend"></ol>
             </div>
           </article>
         </div>
@@ -381,19 +395,7 @@
               <label class="exif-zone" for="exifTimezone">
                 <span>EXIF 时区</span>
                 <select id="exifTimezone" title="仅用于没有时区信息的 EXIF 拍摄时间">
-                  <option value="Asia/Shanghai">北京 · UTC+8</option>
-                  <option value="Asia/Tokyo">东京 · UTC+9</option>
-                  <option value="Asia/Seoul">首尔 · UTC+9</option>
-                  <option value="Asia/Singapore">新加坡 · UTC+8</option>
-                  <option value="Asia/Bangkok">曼谷 · UTC+7</option>
-                  <option value="Asia/Dubai">迪拜 · UTC+4</option>
-                  <option value="UTC">UTC · UTC+0</option>
-                  <option value="Europe/London">伦敦 · UTC+0/+1</option>
-                  <option value="Europe/Paris">巴黎 · UTC+1/+2</option>
-                  <option value="America/New_York">纽约 · UTC-5/-4</option>
-                  <option value="America/Los_Angeles">洛杉矶 · UTC-8/-7</option>
-                  <option value="Australia/Sydney">悉尼 · UTC+10/+11</option>
-                  <option value="Pacific/Auckland">奥克兰 · UTC+12/+13</option>
+                  <option value="+08:00">UTC+08:00</option>
                 </select>
               </label>
             </div>
@@ -501,21 +503,32 @@
                   <span class="field-error" id="registrationError"></span>
                 </label>
 
-                <div class="field combo-field">
+                <div class="field combo-field" id="aircraftTypeField">
                   <label class="field-label" for="aircraftType">机型</label>
-                  <input
-                    class="input"
-                    id="aircraftType"
-                    name="aircraftType"
-                    type="text"
-                    placeholder="Airbus A350-900"
-                    autocomplete="off"
-                    maxlength="120"
-                    aria-autocomplete="list"
-                    aria-haspopup="listbox"
-                    aria-expanded="false"
-                    aria-controls="aircraftTypeSuggestList"
-                  />
+                  <div class="datetime-control type-field-control">
+                    <input
+                      class="input"
+                      id="aircraftType"
+                      name="aircraftType"
+                      type="text"
+                      placeholder="Airbus A350-900"
+                      autocomplete="off"
+                      maxlength="120"
+                      aria-autocomplete="list"
+                      aria-haspopup="listbox"
+                      aria-expanded="false"
+                      aria-controls="aircraftTypeSuggestList"
+                    />
+                    <button
+                      class="datetime-trigger"
+                      id="typeLibraryBtn"
+                      type="button"
+                      aria-label="管理机型库"
+                      title="管理机型库"
+                    >
+                      <svg class="icon"><use href="#i-stack" /></svg>
+                    </button>
+                  </div>
                   <div class="combo-suggest" id="aircraftTypeSuggest" hidden>
                     <div class="combo-suggest-list" id="aircraftTypeSuggestList" role="listbox" aria-label="机型建议"></div>
                   </div>
@@ -759,7 +772,7 @@
           <img class="detail-image" id="detailImage" alt="" />
           <div class="detail-photo-empty" id="detailPhotoEmpty">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plane" /></svg>
-            <span>NO PHOTOGRAPH</span>
+            <span id="detailPhotoEmptyText">NO PHOTOGRAPH</span>
           </div>
           <span class="detail-photo-label">SIGHTING / <span id="detailPhotoNo">01</span></span>
         </div>
@@ -938,6 +951,47 @@
       <div class="confirm-actions">
         <button class="btn btn-ghost" id="confirmCancel" type="button">取消</button>
         <button class="btn btn-danger" id="confirmOk" type="button">确认</button>
+      </div>
+    </dialog>
+
+    <dialog class="sheet type-dialog" id="typeLibraryDialog" tabindex="-1" aria-labelledby="typeLibraryTitle">
+      <header class="dialog-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-dot"></span> TYPE LIBRARY</p>
+          <h2 id="typeLibraryTitle">机型库管理</h2>
+        </div>
+        <button class="close-btn" type="button" data-close-dialog aria-label="关闭">
+          <svg class="icon"><use href="#i-close" /></svg>
+        </button>
+      </header>
+      <div class="type-dialog-body">
+        <form class="type-add-form" id="typeLibraryForm" novalidate>
+          <label class="field-label" for="typeLibraryInput">添加机型</label>
+          <div class="type-add-row">
+            <input
+              class="input"
+              id="typeLibraryInput"
+              type="text"
+              placeholder="例如 Airbus A350-900"
+              autocomplete="off"
+              maxlength="120"
+            />
+            <button class="btn btn-primary" id="typeLibraryAddBtn" type="submit">
+              <svg class="icon"><use href="#i-plus" /></svg>
+              添加
+            </button>
+          </div>
+          <p class="form-error" id="typeLibraryError" role="alert"></p>
+        </form>
+        <div class="type-library-meta">
+          <span>已收录机型</span>
+          <strong id="typeLibraryCount">00</strong>
+        </div>
+        <ul class="type-library-list" id="typeLibraryList" aria-label="机型词条"></ul>
+        <p class="type-library-empty" id="typeLibraryEmpty" hidden>机型库是空的，在上方添加一个吧。</p>
+        <p class="type-library-note">
+          删除只影响填写时的机型建议，不会清空已有档案。删除正在使用的词条时，会先列出使用它的档案以及影响。
+        </p>
       </div>
     </dialog>
 

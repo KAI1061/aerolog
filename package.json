@@ -1,9 +1,9 @@
 {
   "name": "aerolog",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
-  "description": "AEROLOG 航迹 · a pure-static, local-first plane spotting archive with Blob photos, WebP compression, EXIF-assisted batch import, and ZIP backups.",
+  "description": "AEROLOG 航迹 · a pure-static, local-first plane spotting archive with lazy photo hydration, EXIF-assisted batch import, managed aircraft types, stats, and ZIP backups.",
   "scripts": {
     "start": "node server.mjs",
     "dev": "node server.mjs",
