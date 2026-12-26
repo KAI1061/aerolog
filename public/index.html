@@ -4,12 +4,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#080a09" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="AEROLOG" />
+    <meta name="application-name" content="AEROLOG 航迹" />
     <meta
       name="description"
       content="AEROLOG 航迹 —— 为拍过的每一架飞机留下可检索的私人档案。记录注册号、机位、设备与拍摄时间，存储在本地浏览器，支持 ZIP 备份与恢复。"
     />
     <title>AEROLOG 航迹 · 飞行影像档案</title>
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="assets/pwa/apple-touch-icon.png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -64,6 +71,18 @@
         </nav>
 
         <div class="header-actions">
+          <button
+            class="install-pill"
+            id="installAppBtn"
+            type="button"
+            data-install-app
+            aria-label="安装 AEROLOG 应用"
+            title="安装为应用"
+            hidden
+          >
+            <svg class="icon"><use href="#i-download" /></svg>
+            <span>安装应用</span>
+          </button>
           <button class="storage-pill" id="storagePill" type="button" data-open-data title="本地数据与备份">
             <span class="status-dot" id="storageDot"></span>
             <span id="storagePillText">本地存储</span>
@@ -862,6 +881,24 @@
             <span class="mode-check"><svg class="icon"><use href="#i-check" /></svg></span>
           </div>
           <p class="local-vault-note">清除浏览器数据、使用无痕窗口或更换设备前，请先导出 ZIP 备份。</p>
+          <div class="pwa-preferences" aria-label="应用与存储保护">
+            <div class="pwa-preference" id="installPreference" data-state="checking">
+              <span class="pwa-preference-icon"><svg class="icon"><use href="#i-download" /></svg></span>
+              <span class="pwa-preference-copy">
+                <strong>安装到手机</strong>
+                <small id="installStatusText">正在检查安装条件…</small>
+              </span>
+              <button class="pwa-preference-action" id="installAppDialogBtn" type="button" data-install-app hidden>安装</button>
+            </div>
+            <div class="pwa-preference" id="persistPreference" data-state="checking">
+              <span class="pwa-preference-icon"><svg class="icon"><use href="#i-hard-drive" /></svg></span>
+              <span class="pwa-preference-copy">
+                <strong>持久化存储 <span class="pwa-badge" id="persistBadge">检查中</span></strong>
+                <small id="persistStatusText">正在检查浏览器的存储保护…</small>
+              </span>
+              <button class="pwa-preference-action" id="persistBtn" type="button" hidden>申请</button>
+            </div>
+          </div>
         </section>
 
         <section class="data-summary" aria-label="当前数据概览">

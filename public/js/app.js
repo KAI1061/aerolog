@@ -121,6 +121,23 @@ const runtimePhotoUrls = new Set();
 let photoHydrationGeneration = 0;
 let photoHydrationTimer = 0;
 
+const pwaState = {
+  prompt: null,
+  installed: false,
+  ios: false,
+  iosSafari: false,
+  settled: false,
+};
+const storageProtection = {
+  status: "checking",
+  busy: false,
+  supported: Boolean(
+    navigator.storage &&
+      typeof navigator.storage.persist === "function" &&
+      typeof navigator.storage.persisted === "function",
+  ),
+};
+
 /* ---------- Tiny helpers ---------- */
 
 const $ = (id) => document.getElementById(id);
@@ -1120,11 +1137,254 @@ function friendlyStorageError(error) {
   return error instanceof Error ? error : new Error(String(error));
 }
 
+/* ---------- PWA install and persistent storage ---------- */
+
+function isStandaloneDisplay() {
+  return Boolean(
+    window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true,
+  );
+}
+
+function isIosDevice() {
+  return (
+    /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
+function isIosSafari() {
+  return (
+    isIosDevice() &&
+    /safari/i.test(navigator.userAgent) &&
+    !/crios|fxios|edgios|chrome|android/i.test(navigator.userAgent)
+  );
+}
+
+function syncInstallUI() {
+  if (!ui.installPreference) return;
+  pwaState.installed = isStandaloneDisplay();
+  let status = "checking";
+  let text = "正在检查安装条件…";
+  let action = "";
+
+  if (pwaState.installed) {
+    status = "installed";
+    text = "正在以独立应用运行，可从主屏幕直接打开。";
+  } else if (pwaState.prompt) {
+    status = "ready";
+    text = "安装到主屏幕，像应用一样打开；离线也能查看已加载的档案。";
+    action = "安装应用";
+  } else if (pwaState.ios) {
+    status = "ios";
+    text = pwaState.iosSafari
+      ? "点击右侧按钮查看步骤：用 Safari 的「分享」→「添加到主屏幕」。"
+      : "请用 Safari 打开本页，再用「分享」→「添加到主屏幕」。";
+    action = "查看步骤";
+  } else if (pwaState.settled) {
+    status = "menu";
+    text = "如果浏览器菜单中有「安装应用」或「添加到主屏幕」，可将 AEROLOG 保存为应用。";
+  }
+
+  ui.installPreference.dataset.state = status;
+  ui.installStatusText.textContent = text;
+  ui.installAppBtn.hidden = !action;
+  ui.installAppDialogBtn.hidden = !action;
+  if (action) {
+    ui.installAppDialogBtn.textContent = action;
+    ui.installAppBtn.setAttribute(
+      "aria-label",
+      action === "查看步骤" ? "查看安装步骤" : "安装 AEROLOG 应用",
+    );
+  }
+}
+
+async function handleInstallApp() {
+  if (pwaState.installed) {
+    showToast("AEROLOG 正在以独立应用运行", "success");
+    return;
+  }
+  if (pwaState.prompt) {
+    const prompt = pwaState.prompt;
+    pwaState.prompt = null;
+    syncInstallUI();
+    try {
+      prompt.prompt();
+      const choice = await prompt.userChoice;
+      if (choice.outcome === "accepted") showToast("正在安装 AEROLOG…", "success");
+      else showToast("已取消安装");
+    } catch {
+      showToast("未能打开安装提示，请从浏览器菜单安装", "error");
+    }
+    syncInstallUI();
+    return;
+  }
+  if (pwaState.ios) {
+    const steps = pwaState.iosSafari
+      ? "点击 Safari 底部（iPad 顶部）的「分享」按钮，然后选择「添加到主屏幕」，最后点「添加」。安装后可从主屏幕像独立应用一样打开 AEROLOG。"
+      : "请先用 Safari 打开本页，再点击「分享」→「添加到主屏幕」。安装后可从主屏幕像独立应用一样打开 AEROLOG。";
+    showNotice("安装 AEROLOG 到主屏幕", steps);
+    return;
+  }
+  showNotice(
+    "安装 AEROLOG",
+    "请打开浏览器的菜单，选择「安装应用」或「添加到主屏幕 / 创建快捷方式」。在 Android Chrome 中通常位于右上角菜单；桌面 Chrome / Edge 中也可在地址栏右侧找到安装图标。",
+  );
+}
+
+function syncPersistUI() {
+  if (!ui.persistPreference) return;
+  const current = storageProtection.busy ? "requesting" : storageProtection.status;
+  const copy = {
+    checking: {
+      state: "checking",
+      badge: "检查中",
+      text: "正在检查浏览器的存储保护…",
+      action: "",
+    },
+    requesting: {
+      state: "checking",
+      badge: "申请中",
+      text: "正在向浏览器申请持久化存储…",
+      action: "",
+    },
+    granted: {
+      state: "granted",
+      badge: "已保护",
+      text: "浏览器已承诺优先保留 AEROLOG 的本地数据。清除站点数据仍会删除档案，请保留 ZIP 备份。",
+      action: "",
+    },
+    denied: {
+      state: "denied",
+      badge: "未保护",
+      text: "浏览器暂未授予持久化保护，清理数据或存储紧张时档案可能被删除。可稍后再次申请，并请定期导出 ZIP 备份。",
+      action: "再次申请",
+    },
+    unsupported: {
+      state: "unsupported",
+      badge: "不可用",
+      text: "当前浏览器或访问方式不支持持久化申请。仍可安装为应用，并请定期导出 ZIP 备份。",
+      action: "",
+    },
+    error: {
+      state: "error",
+      badge: "未确认",
+      text: "申请时遇到问题。你仍可导出 ZIP 备份，然后重试。",
+      action: "重试",
+    },
+  }[current] || null;
+
+  if (!copy) return;
+  ui.persistPreference.dataset.state = copy.state;
+  ui.persistBadge.textContent = copy.badge;
+  ui.persistStatusText.textContent = copy.text;
+  ui.persistBtn.hidden = !copy.action;
+  ui.persistBtn.disabled = storageProtection.busy;
+  if (copy.action) ui.persistBtn.textContent = copy.action;
+}
+
+async function requestPersistentStorage({ announce = false } = {}) {
+  if (storageProtection.busy) return storageProtection.status;
+  if (!storageProtection.supported || !window.isSecureContext) {
+    storageProtection.status = "unsupported";
+    syncPersistUI();
+    syncStorageUI();
+    return storageProtection.status;
+  }
+  storageProtection.busy = true;
+  storageProtection.status = "requesting";
+  syncPersistUI();
+  try {
+    let granted = await navigator.storage.persisted();
+    if (!granted) granted = await navigator.storage.persist();
+    storageProtection.status = granted ? "granted" : "denied";
+    if (announce) {
+      showToast(
+        granted ? "已获得持久化存储保护" : "浏览器暂未授予持久化存储",
+        granted ? "success" : "info",
+      );
+    }
+  } catch {
+    storageProtection.status = "error";
+    if (announce) showToast("无法申请持久化存储，请定期导出 ZIP 备份", "error");
+  } finally {
+    storageProtection.busy = false;
+    syncPersistUI();
+    syncStorageUI();
+  }
+  return storageProtection.status;
+}
+
+async function registerAppServiceWorker() {
+  if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
+  try {
+    const registration = await navigator.serviceWorker.register("./sw.js", { scope: "./" });
+    registration.update?.().catch(() => {});
+  } catch (error) {
+    console.warn("AEROLOG service worker registration failed", error);
+  }
+}
+
+function setupPwa() {
+  if (!storageProtection.supported || !window.isSecureContext) {
+    storageProtection.status = "unsupported";
+  }
+  pwaState.installed = isStandaloneDisplay();
+  pwaState.ios = isIosDevice();
+  pwaState.iosSafari = isIosSafari();
+  syncInstallUI();
+  syncPersistUI();
+
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    pwaState.prompt = event;
+    pwaState.settled = true;
+    syncInstallUI();
+  });
+  window.addEventListener("appinstalled", () => {
+    pwaState.installed = true;
+    pwaState.prompt = null;
+    pwaState.settled = true;
+    syncInstallUI();
+    showToast("AEROLOG 已安装到设备", "success");
+    void requestPersistentStorage({ announce: false });
+  });
+  window.matchMedia?.("(display-mode: standalone)").addEventListener?.("change", () => {
+    pwaState.installed = isStandaloneDisplay();
+    syncInstallUI();
+  });
+  window.setTimeout(() => {
+    pwaState.settled = true;
+    syncInstallUI();
+  }, 1800);
+
+  const run = () => {
+    void registerAppServiceWorker();
+  };
+  if (document.readyState === "complete") window.setTimeout(run, 500);
+  else window.addEventListener("load", () => window.setTimeout(run, 500), { once: true });
+}
+
+function runLaunchAction() {
+  const params = new URLSearchParams(location.search);
+  const action = params.get("action");
+  if (!action) return;
+  params.delete("action");
+  const query = params.toString();
+  history.replaceState(
+    null,
+    "",
+    `${location.pathname}${query ? `?${query}` : ""}${location.hash}`,
+  );
+  if (action === "new") openEntryDialog();
+  else if (action === "data") openDataDialog();
+}
+
 /* ---------- Boot ---------- */
 
 async function init() {
   cacheDom();
   bindEvents();
+  setupPwa();
   populateTimezoneOptions();
   ui.exifTimezone.value = DEFAULT_TIMEZONE;
   setupComboFields();
@@ -1157,6 +1417,8 @@ async function init() {
   switchView(location.hash === "#stats" ? "stats" : "archive", { scroll: false });
   document.body.classList.add("is-ready");
   startPhotoHydration();
+  runLaunchAction();
+  void requestPersistentStorage({ announce: false });
 }
 
 function cacheDom() {
@@ -1353,6 +1615,14 @@ function cacheDom() {
   ui.typeLibraryCount = $("typeLibraryCount");
   ui.typeLibraryList = $("typeLibraryList");
   ui.typeLibraryEmpty = $("typeLibraryEmpty");
+  ui.installAppBtn = $("installAppBtn");
+  ui.installPreference = $("installPreference");
+  ui.installStatusText = $("installStatusText");
+  ui.installAppDialogBtn = $("installAppDialogBtn");
+  ui.persistPreference = $("persistPreference");
+  ui.persistBadge = $("persistBadge");
+  ui.persistStatusText = $("persistStatusText");
+  ui.persistBtn = $("persistBtn");
 
   ui.confirmDialog = $("confirmDialog");
   ui.confirmTitle = $("confirmTitle");
@@ -1373,7 +1643,15 @@ function cacheDom() {
 function syncStorageUI() {
   document.body.dataset.mode = "local";
   ui.storagePillText.textContent = "本地存储";
-  ui.storagePill.title = "档案与照片保存在此浏览器，可导出 ZIP 备份";
+  const protection =
+    storageProtection.status === "granted"
+      ? "持久化保护已开启"
+      : storageProtection.status === "denied"
+        ? "持久化保护未获授予"
+        : storageProtection.status === "unsupported"
+          ? "浏览器未提供持久化保护"
+          : "";
+  ui.storagePill.title = `档案与照片保存在此浏览器${protection ? ` · ${protection}` : ""}；可导出 ZIP 备份`;
   ui.formStorageText.textContent = "本地浏览器";
   ui.footerStorage.textContent = "LOCAL ARCHIVE";
 }
@@ -4248,6 +4526,8 @@ async function clearAllData() {
 }
 
 function openDataDialog() {
+  syncInstallUI();
+  syncPersistUI();
   renderDataPanel();
   openDialog(ui.dataDialog);
   requestAnimationFrame(() => ui.dataDialog.focus({ preventScroll: true }));
@@ -4267,6 +4547,12 @@ function resetFilters() {
 
 function bindEvents() {
   document.addEventListener("click", (event) => {
+    const install = event.target.closest("[data-install-app]");
+    if (install) {
+      event.preventDefault();
+      handleInstallApp();
+      return;
+    }
     const add = event.target.closest("[data-add]");
     if (add) {
       event.preventDefault();
@@ -4556,6 +4842,9 @@ function bindEvents() {
   ui.removeDemoBtn.addEventListener("click", removeDemos);
   ui.clearAllBtn.addEventListener("click", clearAllData);
   ui.clearDemoBtn.addEventListener("click", removeDemos);
+  ui.persistBtn.addEventListener("click", () => {
+    void requestPersistentStorage({ announce: true });
+  });
   ui.typeLibraryBtn.addEventListener("click", openTypeLibrary);
   ui.typeLibraryForm.addEventListener("submit", addTypeLibraryEntry);
   ui.typeLibraryList.addEventListener("click", (event) => {

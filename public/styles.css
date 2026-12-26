@@ -501,6 +501,37 @@ svg {
   stroke-width: 1.5;
 }
 
+.install-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid rgba(214, 255, 102, 0.28);
+  border-radius: 999px;
+  background: rgba(214, 255, 102, 0.045);
+  color: var(--accent);
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transition:
+    border-color 0.2s var(--ease),
+    color 0.2s var(--ease),
+    background 0.2s var(--ease);
+}
+
+.install-pill:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.install-pill .icon {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.7;
+}
+
 .header-add {
   height: 40px;
 }
@@ -3138,6 +3169,131 @@ dialog[open] {
   line-height: 1.6;
 }
 
+.pwa-preferences {
+  display: grid;
+  gap: 1px;
+  margin-top: 15px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--line);
+}
+
+.pwa-preference {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 62px;
+  padding: 12px 13px;
+  background: rgba(11, 14, 12, 0.78);
+}
+
+.pwa-preference[data-state="granted"] {
+  background:
+    linear-gradient(90deg, rgba(214, 255, 102, 0.075), rgba(11, 14, 12, 0.78) 74%);
+}
+
+.pwa-preference-icon {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--muted-strong);
+}
+
+.pwa-preference-icon .icon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.6;
+}
+
+.pwa-preference[data-state="granted"] .pwa-preference-icon {
+  border-color: rgba(214, 255, 102, 0.25);
+  color: var(--accent);
+}
+
+.pwa-preference-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pwa-preference-copy strong {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.pwa-preference-copy small {
+  color: var(--faint);
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+
+.pwa-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  line-height: 1.5;
+}
+
+.pwa-preference[data-state="granted"] .pwa-badge {
+  border-color: rgba(214, 255, 102, 0.32);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pwa-preference[data-state="denied"] .pwa-badge,
+.pwa-preference[data-state="error"] .pwa-badge {
+  border-color: rgba(255, 202, 143, 0.28);
+  background: var(--livery-soft);
+  color: var(--livery);
+}
+
+.pwa-preference-action {
+  flex: none;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  color: var(--ink-soft);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transition:
+    border-color 0.2s var(--ease),
+    color 0.2s var(--ease),
+    background 0.2s var(--ease);
+}
+
+.pwa-preference-action:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pwa-preference-action:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
 .data-summary {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -3818,6 +3974,28 @@ dialog[open] {
   .storage-pill .status-dot {
     width: 5px;
     height: 5px;
+  }
+
+  .install-pill {
+    width: 34px;
+    height: 34px;
+    justify-content: center;
+    gap: 0;
+    padding: 0;
+  }
+
+  .install-pill span {
+    display: none;
+  }
+
+  .pwa-preferences {
+    margin-top: 12px;
+  }
+
+  .pwa-preference {
+    gap: 9px;
+    min-height: 58px;
+    padding: 10px 11px;
   }
 
   .hero {
