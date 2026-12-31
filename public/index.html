@@ -944,6 +944,30 @@
           </details>
         </section>
 
+        <section class="data-section diagnostics-section">
+          <div class="diag-head">
+            <div>
+              <h3>诊断日志</h3>
+              <p>只记录版本、弹窗、文件选择器和错误事件，不包含照片内容。</p>
+            </div>
+            <button class="text-btn" id="diagOpenBtn" type="button" aria-expanded="false" aria-controls="diagPanel">查看日志</button>
+          </div>
+          <div class="diag-panel" id="diagPanel" hidden>
+            <div class="diag-toolbar">
+              <span><b id="diagCount">0</b> 条 · v1.7.1</span>
+              <div class="diag-tools">
+                <button class="diag-tool" id="diagRefreshBtn" type="button">刷新</button>
+                <button class="diag-tool" id="diagCopyBtn" type="button">复制</button>
+                <button class="diag-tool" id="diagDownloadBtn" type="button">下载</button>
+                <button class="diag-tool" id="diagClearBtn" type="button">清空</button>
+              </div>
+            </div>
+            <textarea class="diag-text" id="diagText" readonly spellcheck="false" aria-label="诊断日志内容"></textarea>
+            <p class="diag-help">复现后回到这里打开日志，点“复制”发给我；如果无法复制，点“下载”保存 TXT。</p>
+            <p class="diag-status" id="diagStatus" role="status"></p>
+          </div>
+        </section>
+
         <section class="data-section danger-zone">
           <h3>危险操作</h3>
           <div class="danger-actions">

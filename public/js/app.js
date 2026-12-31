@@ -15,6 +15,16 @@ import {
   mimeForName,
   readBackupZip,
 } from "./backup.js";
+import {
+  diag,
+  logDialogClose,
+  logDialogOpen,
+  logDiagnosticsReady,
+  requestFilePicker,
+  setupDiagnosticsUI,
+  trackDialog,
+  trackFileInput,
+} from "./diagnostics.js";
 
 /* =========================================================
    AEROLOG · client
@@ -1382,6 +1392,7 @@ function runLaunchAction() {
 /* ---------- Boot ---------- */
 
 async function init() {
+  setupDiagnosticsUI();
   cacheDom();
   bindEvents();
   setupPwa();
@@ -1419,6 +1430,11 @@ async function init() {
   startPhotoHydration();
   runLaunchAction();
   void requestPersistentStorage({ announce: false });
+  logDiagnosticsReady({
+    entries: state.entries.length,
+    view: state.pageView,
+    route: location.pathname + location.search + location.hash,
+  });
 }
 
 function cacheDom() {
@@ -2136,10 +2152,12 @@ function openDialog(dialog) {
   if (typeof dialog.showModal === "function") dialog.showModal();
   else dialog.setAttribute("open", "");
   syncBodyLock();
+  logDialogOpen(dialog);
 }
 
-function closeDialog(dialog) {
+function closeDialog(dialog, reason = "") {
   if (!dialog?.open) return;
+  logDialogClose(dialog, reason);
   dialog.close();
   syncBodyLock();
 }
@@ -3335,6 +3353,11 @@ async function handleBatchFiles(fileList) {
   const allFiles = [...(fileList || [])].filter((file) =>
     file.type?.startsWith("image/"),
   );
+  diag("batch:handle-start", {
+    received: (fileList?.length || 0),
+    images: allFiles.length,
+    entryOpen: ui.entryDialog.open,
+  });
   if (!allFiles.length) return;
   const files = allFiles.slice(0, MAX_BATCH);
   if (allFiles.length > MAX_BATCH) {
@@ -3494,6 +3517,17 @@ function detailDialogOpen() {
 }
 
 async function requestCloseEntryDialog() {
+  diag("entry:close-request", {
+    saving: state.saving,
+    photoProcessing: state.photoProcessing,
+    batchProcessing: state.batch.processing,
+    batchActive: state.batch.active,
+    batchCount: state.batch.items.length,
+    formDirty: state.formDirty,
+    editingId: state.editingId || "",
+    dialogOpen: ui.entryDialog.open,
+    active: document.activeElement?.id || document.activeElement?.tagName || "",
+  });
   if (state.saving) return;
   if (state.photoProcessing || state.batch.processing) {
     showToast(
@@ -3533,13 +3567,14 @@ async function requestCloseEntryDialog() {
   resetBatchMode();
   const returnId = state.returnToDetailId;
   state.returnToDetailId = null;
-  closeDialog(ui.entryDialog);
+  closeDialog(ui.entryDialog, "entry-request");
   if (returnId) setTimeout(() => openDetail(returnId), 120);
 }
 
 function handleCloseButton(button) {
   const dialog = button.closest("dialog");
   if (!dialog) return;
+  diag("dialog:close-button", { dialog: dialog.id || "(no id)" });
   if (dialog === ui.entryDialog) {
     requestCloseEntryDialog();
   } else {
@@ -3637,6 +3672,11 @@ function applyExifToSingleForm(exif) {
 
 async function handlePhotoFile(file) {
   if (!file || state.photoProcessing) return;
+  diag("photo:handle-start", {
+    type: String(file.type || ""),
+    size: file.size,
+    entryOpen: ui.entryDialog.open,
+  });
   state.photoProcessing = true;
   ui.photoLoading.hidden = false;
   ui.photoDrop.setAttribute("aria-busy", "true");
@@ -3646,7 +3686,14 @@ async function handlePhotoFile(file) {
       normalizeOffsetChoice(ui.exifTimezone.value) || DEFAULT_TIMEZONE,
     );
     state.lastExif = exif;
+    diag("photo:exif-read", { hasDate: Boolean(exif.date), offset: exif.offset || "" });
     const result = await compressImage(file);
+    diag("photo:compressed", {
+      bytes: result.bytes,
+      mime: result.mime,
+      width: result.width,
+      height: result.height,
+    });
     state.pendingPhoto = makeRuntimePhotoUrl(result.blob);
     state.pendingPhotoBlob = result.blob;
     state.pendingPhotoSize = result.bytes;
@@ -3659,8 +3706,13 @@ async function handlePhotoFile(file) {
     );
     setTimeout(() => showSingleExifNotice(exif), 160);
   } catch (error) {
+    diag("photo:handle-error", {
+      name: String(error?.name || ""),
+      message: String(error?.message || error),
+    });
     showToast(error.message || "照片处理失败", "error");
   } finally {
+    diag("photo:handle-finally", { photoProcessing: false });
     state.photoProcessing = false;
     ui.photoLoading.hidden = true;
     ui.photoDrop.removeAttribute("aria-busy");
@@ -4578,11 +4630,11 @@ function bindEvents() {
     }
     const emptyImport = event.target.closest("#emptyImport");
     if (emptyImport) {
-      ui.importFile.click();
+      requestFilePicker("backup", ui.importFile);
     }
   });
 
-  ui.heroImport.addEventListener("click", () => ui.importFile.click());
+  ui.heroImport.addEventListener("click", () => requestFilePicker("backup", ui.importFile));
   ui.importFile.addEventListener("change", () => {
     const file = ui.importFile.files?.[0];
     ui.importFile.value = "";
@@ -4724,18 +4776,21 @@ function bindEvents() {
       showToast("批量导入中不能替换单张照片，请先移除或保存。", "info");
       return;
     }
-    if (!state.photoProcessing) ui.photoInput.click();
+    if (!state.photoProcessing) requestFilePicker("photo", ui.photoInput);
   });
   ui.photoDrop.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       if (state.batch.active) return;
-      if (!state.photoProcessing) ui.photoInput.click();
+      if (!state.photoProcessing) requestFilePicker("photo", ui.photoInput);
     }
   });
   ui.photoInput.addEventListener("change", () =>
     handlePhotoFile(ui.photoInput.files?.[0]),
   );
+  trackFileInput("photo", ui.photoInput);
+  trackFileInput("batch", ui.batchPhotoInput);
+  trackFileInput("backup", ui.importFile);
   ui.removePhoto.addEventListener("click", () => {
     if (state.batch.active) return;
     state.pendingPhoto = "";
@@ -4773,7 +4828,9 @@ function bindEvents() {
     else if (files[0]) handlePhotoFile(files[0]);
   });
 
-  ui.batchImportBtn.addEventListener("click", () => ui.batchPhotoInput.click());
+  ui.batchImportBtn.addEventListener("click", () =>
+    requestFilePicker("batch", ui.batchPhotoInput),
+  );
   ui.batchPhotoInput.addEventListener("change", () => {
     const files = [...(ui.batchPhotoInput.files || [])];
     ui.batchPhotoInput.value = "";
@@ -4837,7 +4894,7 @@ function bindEvents() {
   ui.exportJsonBtn.addEventListener("click", exportJsonBackup);
   ui.exportRangeCancel.addEventListener("click", () => closeDialog(ui.exportRangeDialog));
   ui.exportRangeConfirm.addEventListener("click", confirmExportRange);
-  ui.importBtn.addEventListener("click", () => ui.importFile.click());
+  ui.importBtn.addEventListener("click", () => requestFilePicker("backup", ui.importFile));
   ui.refreshDataBtn.addEventListener("click", () => refreshData());
   ui.removeDemoBtn.addEventListener("click", removeDemos);
   ui.clearAllBtn.addEventListener("click", clearAllData);
@@ -4876,6 +4933,12 @@ function bindEvents() {
 
   ui.entryDialog.addEventListener("cancel", (event) => {
     if (ui.noticeDialog?.open) return;
+    diag("entry:cancel-handler", {
+      noticeOpen: Boolean(ui.noticeDialog?.open),
+      formDirty: state.formDirty,
+      batchActive: state.batch.active,
+      active: document.activeElement?.id || document.activeElement?.tagName || "",
+    });
     event.preventDefault();
     requestCloseEntryDialog();
   });
@@ -4889,11 +4952,16 @@ function bindEvents() {
   ]) {
     dialog.addEventListener("click", (event) => {
       if (event.target !== dialog) return;
+      diag("dialog:backdrop-click", {
+        dialog: dialog.id || "(no id)",
+        isTrusted: event.isTrusted,
+      });
       if (dialog === ui.entryDialog) requestCloseEntryDialog();
       else closeDialog(dialog);
     });
     dialog.addEventListener("close", syncBodyLock);
   }
+  for (const dialog of document.querySelectorAll("dialog")) trackDialog(dialog);
   ui.detailDialog.addEventListener("close", syncBodyLock);
 
   document.addEventListener("keydown", (event) => {
@@ -4951,6 +5019,10 @@ function bindEvents() {
 
 /* Start */
 init().catch((error) => {
+  diag("app:init-error", {
+    name: String(error?.name || ""),
+    message: String(error?.message || error),
+  });
   console.error(error);
   showToast(error.message || "应用启动失败", "error");
 });
