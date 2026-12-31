@@ -1,6 +1,6 @@
 {
   "name": "aerolog",
-  "version": "1.7.2",
+  "version": "1.7.3",
   "private": true,
   "type": "module",
   "description": "AEROLOG 航迹 · a local-first, installable plane spotting PWA with offline app shell, lazy photo hydration, EXIF-assisted batch import, managed aircraft types, stats, and ZIP backups.",

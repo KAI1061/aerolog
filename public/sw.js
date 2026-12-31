@@ -1,6 +1,6 @@
 /* AEROLOG service worker: app-shell precache + offline fallback.
    Bump CACHE_VERSION whenever the precache list or release changes. */
-const CACHE_VERSION = "1.7.2";
+const CACHE_VERSION = "1.7.3";
 const CACHE_PREFIX = "aerolog-shell-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const SCOPE = self.registration.scope;

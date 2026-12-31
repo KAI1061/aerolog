@@ -2,7 +2,7 @@
    Capture lifecycle, dialog and file-picker events so device-specific
    failures can be inspected after the fact. No photo contents are logged. */
 
-export const APP_VERSION = "1.7.2";
+export const APP_VERSION = "1.7.3";
 
 const STORAGE_KEY = "aerolog.diagnostics.v1";
 const MAX_LINES = 320;
@@ -334,6 +334,8 @@ function setPanelStatus(message) {
 
 function refreshPanel() {
   if (!uiBound) return;
+  const panel = document.getElementById("diagPanel");
+  if (!panel || panel.hidden) return;
   const textarea = document.getElementById("diagText");
   if (!textarea) return;
   textarea.value = getDiagnosticsText();
