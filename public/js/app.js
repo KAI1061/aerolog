@@ -20,7 +20,6 @@ import {
   logDialogClose,
   logDialogOpen,
   logDiagnosticsReady,
-  requestFilePicker,
   setupDiagnosticsUI,
   trackDialog,
   trackFileInput,
@@ -1650,7 +1649,6 @@ function cacheDom() {
   ui.noticeMessage = $("noticeMessage");
   ui.noticeOk = $("noticeOk");
 
-  ui.importFile = $("importFile");
   ui.toasts = $("toasts");
 }
 
@@ -1849,15 +1847,24 @@ function renderCollection() {
         <button class="btn btn-primary" type="button" data-add>
           <svg class="icon"><use href="#i-plus" /></svg> 记录第一架飞机
         </button>
-        <button class="btn btn-ghost" id="emptyImport" type="button">
+        <label class="btn btn-ghost file-target" id="emptyImport">
+          <input
+            class="file-overlay-input import-file-input"
+            type="file"
+            accept=".zip,.json,application/zip,application/json"
+            aria-label="导入备份"
+          />
           <svg class="icon"><use href="#i-upload" /></svg> 导入备份
-        </button>`;
+        </label>`;
     }
   } else {
     ui.emptyState.hidden = true;
     ui.archiveGrid.hidden = false;
     ui.archiveGrid.innerHTML = visible.map(cardMarkup).join("");
   }
+  ui.emptyActions
+    .querySelectorAll(".import-file-input")
+    .forEach((input) => trackFileInput("backup", input));
 }
 
 function cardMarkup(entry, index) {
@@ -1949,7 +1956,9 @@ function renderDataPanel() {
   ui.exportBtn.disabled = state.busy || total === 0;
   ui.exportRangeBtn.disabled = state.busy || total === 0;
   ui.exportJsonBtn.disabled = state.busy || total === 0;
-  ui.importBtn.disabled = state.busy;
+  ui.importBtn.setAttribute("aria-disabled", String(state.busy));
+  const importInput = ui.importBtn.querySelector("input[type='file']");
+  if (importInput) importInput.disabled = state.busy;
   ui.backupProgress.hidden = !state.busy || !state.backupMessage;
   ui.backupProgressText.textContent = state.backupMessage;
 }
@@ -2257,6 +2266,10 @@ function setFormError(field, errorElement, message) {
 
 function renderPhotoState(info = "") {
   const hasPhoto = Boolean(state.pendingPhoto);
+  const photoLocked = state.batch.active || state.photoProcessing;
+  ui.photoInput.disabled = photoLocked;
+  ui.photoInput.classList.toggle("is-locked", photoLocked);
+  ui.photoDrop.classList.toggle("is-locked", photoLocked);
   ui.photoPreview.hidden = !hasPhoto;
   ui.photoPlaceholder.hidden = hasPhoto;
   ui.photoDrop.classList.toggle("has-photo", hasPhoto);
@@ -3099,7 +3112,7 @@ function renderBatchItemView() {
   renderPhotoState(itemPhotoInfo(item));
   ui.removePhoto.hidden = true;
   ui.photoChange.hidden = true;
-  ui.photoDrop.setAttribute("aria-label", `第 ${state.batch.index + 1} 张照片，批量导入中不可替换`);
+  ui.photoInput.setAttribute("aria-label", `第 ${state.batch.index + 1} 张照片，批量导入中不可替换`);
   renderExifBanner(item.exif);
   hideAirlineSuggestions();
   clearFormErrors();
@@ -3471,7 +3484,7 @@ async function openEntryDialog(entry = null) {
   ui.batchPhotoInput.value = "";
   ui.photoLoading.hidden = true;
   ui.photoChange.hidden = true;
-  ui.photoDrop.setAttribute("aria-label", "点击或拖拽上传照片");
+  ui.photoInput.setAttribute("aria-label", "选择飞机照片");
   ui.entryForm.querySelector(".form-scroll").scrollTop = 0;
 
   if (entry) {
@@ -3678,6 +3691,7 @@ async function handlePhotoFile(file) {
     entryOpen: ui.entryDialog.open,
   });
   state.photoProcessing = true;
+  ui.photoInput.disabled = true;
   ui.photoLoading.hidden = false;
   ui.photoDrop.setAttribute("aria-busy", "true");
   try {
@@ -3714,6 +3728,9 @@ async function handlePhotoFile(file) {
   } finally {
     diag("photo:handle-finally", { photoProcessing: false });
     state.photoProcessing = false;
+    ui.photoInput.disabled = state.batch.active;
+    ui.photoInput.classList.toggle("is-locked", state.batch.active);
+    ui.photoDrop.classList.toggle("is-locked", state.batch.active);
     ui.photoLoading.hidden = true;
     ui.photoDrop.removeAttribute("aria-busy");
     ui.photoInput.value = "";
@@ -4628,17 +4645,14 @@ function bindEvents() {
       resetFilters();
       return;
     }
-    const emptyImport = event.target.closest("#emptyImport");
-    if (emptyImport) {
-      requestFilePicker("backup", ui.importFile);
-    }
   });
 
-  ui.heroImport.addEventListener("click", () => requestFilePicker("backup", ui.importFile));
-  ui.importFile.addEventListener("change", () => {
-    const file = ui.importFile.files?.[0];
-    ui.importFile.value = "";
-    importBackupFile(file);
+  document.addEventListener("change", (event) => {
+    const input = event.target.closest?.("input.import-file-input");
+    if (!input) return;
+    const file = input.files?.[0];
+    input.value = "";
+    if (file && !state.busy) void importBackupFile(file);
   });
 
   for (const element of document.querySelectorAll("[data-view]")) {
@@ -4771,26 +4785,14 @@ function bindEvents() {
     if (!ui.airlineField.contains(event.target)) hideAirlineSuggestions();
   });
 
-  ui.photoDrop.addEventListener("click", () => {
-    if (state.batch.active) {
-      showToast("批量导入中不能替换单张照片，请先移除或保存。", "info");
-      return;
-    }
-    if (!state.photoProcessing) requestFilePicker("photo", ui.photoInput);
-  });
-  ui.photoDrop.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      if (state.batch.active) return;
-      if (!state.photoProcessing) requestFilePicker("photo", ui.photoInput);
-    }
-  });
   ui.photoInput.addEventListener("change", () =>
     handlePhotoFile(ui.photoInput.files?.[0]),
   );
   trackFileInput("photo", ui.photoInput);
   trackFileInput("batch", ui.batchPhotoInput);
-  trackFileInput("backup", ui.importFile);
+  document
+    .querySelectorAll("input.import-file-input")
+    .forEach((input) => trackFileInput("backup", input));
   ui.removePhoto.addEventListener("click", () => {
     if (state.batch.active) return;
     state.pendingPhoto = "";
@@ -4828,9 +4830,6 @@ function bindEvents() {
     else if (files[0]) handlePhotoFile(files[0]);
   });
 
-  ui.batchImportBtn.addEventListener("click", () =>
-    requestFilePicker("batch", ui.batchPhotoInput),
-  );
   ui.batchPhotoInput.addEventListener("change", () => {
     const files = [...(ui.batchPhotoInput.files || [])];
     ui.batchPhotoInput.value = "";
@@ -4894,7 +4893,6 @@ function bindEvents() {
   ui.exportJsonBtn.addEventListener("click", exportJsonBackup);
   ui.exportRangeCancel.addEventListener("click", () => closeDialog(ui.exportRangeDialog));
   ui.exportRangeConfirm.addEventListener("click", confirmExportRange);
-  ui.importBtn.addEventListener("click", () => requestFilePicker("backup", ui.importFile));
   ui.refreshDataBtn.addEventListener("click", () => refreshData());
   ui.removeDemoBtn.addEventListener("click", removeDemos);
   ui.clearAllBtn.addEventListener("click", clearAllData);
@@ -4932,6 +4930,7 @@ function bindEvents() {
   });
 
   ui.entryDialog.addEventListener("cancel", (event) => {
+    if (event.target !== ui.entryDialog) return;
     if (ui.noticeDialog?.open) return;
     diag("entry:cancel-handler", {
       noticeOpen: Boolean(ui.noticeDialog?.open),

@@ -291,6 +291,37 @@ svg {
   background: #ff9485;
 }
 
+.file-target {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.file-target > .file-overlay-input {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 0;
+}
+
+.file-target > .file-overlay-input:disabled {
+  cursor: default;
+  pointer-events: none;
+}
+
+.file-target:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -2079,7 +2110,41 @@ dialog[open] {
     background 0.25s var(--ease);
 }
 
-.photo-drop:hover,
+.photo-drop.is-locked {
+  cursor: default;
+}
+
+.photo-file-input {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 0;
+}
+
+.photo-file-input:disabled,
+.photo-file-input.is-locked {
+  cursor: default;
+  pointer-events: none;
+}
+
+.photo-file-input:focus-visible {
+  outline: none;
+}
+
+.photo-drop:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(214, 255, 102, 0.2);
+}
+
+.photo-drop:not(.is-locked):hover,
 .photo-drop.is-dragging {
   border-color: rgba(214, 255, 102, 0.55);
   background-color: #0d120e;
@@ -3405,6 +3470,11 @@ dialog[open] {
 }
 
 .data-action:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.data-action[aria-disabled="true"] {
   opacity: 0.45;
   pointer-events: none;
 }

@@ -115,10 +115,16 @@
               <svg class="icon"><use href="#i-plus" /></svg>
               记录新飞机
             </button>
-            <button class="btn btn-ghost btn-lg" id="heroImport" type="button">
+            <label class="btn btn-ghost btn-lg file-target" id="heroImport">
+              <input
+                class="file-overlay-input import-file-input"
+                type="file"
+                accept=".zip,.json,application/zip,application/json"
+                aria-label="导入备份"
+              />
               <svg class="icon"><use href="#i-upload" /></svg>
               导入备份
-            </button>
+            </label>
           </div>
           <dl class="hero-stats reveal reveal-4" aria-label="档案统计">
             <div class="stat">
@@ -380,7 +386,7 @@
               <div class="batch-thumbs" id="batchThumbs"></div>
             </div>
 
-            <div class="photo-drop" id="photoDrop" role="button" tabindex="0" aria-label="点击或拖拽上传照片">
+            <div class="photo-drop" id="photoDrop">
               <img id="photoPreview" alt="照片预览" hidden />
               <div class="photo-placeholder" id="photoPlaceholder">
                 <span class="photo-icon"><svg class="icon"><use href="#i-image" /></svg></span>
@@ -390,15 +396,14 @@
               </div>
               <div class="photo-loading" id="photoLoading" hidden><span class="spinner"></span>正在处理照片…</div>
               <div class="photo-change" id="photoChange" hidden>点击更换照片</div>
+              <input
+                class="photo-file-input"
+                id="photoInput"
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                aria-label="选择飞机照片"
+              />
             </div>
-            <input id="photoInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
-            <input
-              id="batchPhotoInput"
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif"
-              multiple
-              hidden
-            />
             <div class="photo-tools">
               <span id="photoFileInfo">未选择照片</span>
               <button type="button" id="removePhoto" hidden>移除</button>
@@ -406,11 +411,19 @@
             <p class="photo-tip">没有照片也可以保存，之后随时补上。</p>
 
             <div class="batch-launch" id="batchLaunch">
-              <button class="batch-import-btn" id="batchImportBtn" type="button">
+              <label class="batch-import-btn file-target" id="batchImportBtn">
                 <svg class="icon"><use href="#i-stack" /></svg>
                 <span>批量导入</span>
                 <small>最多 20 张</small>
-              </button>
+                <input
+                  class="file-overlay-input batch-file-input"
+                  id="batchPhotoInput"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  multiple
+                  aria-label="批量导入照片（最多 20 张）"
+                />
+              </label>
               <label class="exif-zone" for="exifTimezone">
                 <span>EXIF 时区</span>
                 <select id="exifTimezone" title="仅用于没有时区信息的 EXIF 拍摄时间">
@@ -920,11 +933,17 @@
               <span><strong>按日期段导出</strong><small>选择拍摄日期范围，生成独立 ZIP 备份</small></span>
               <svg class="icon action-arrow"><use href="#i-arrow" /></svg>
             </button>
-            <button class="data-action" id="importBtn" type="button">
+            <label class="data-action file-target" id="importBtn">
               <span class="action-icon"><svg class="icon"><use href="#i-upload" /></svg></span>
               <span><strong>导入 ZIP / JSON 备份</strong><small>自动识别新备份或旧版 JSON，合并到本机</small></span>
               <svg class="icon action-arrow"><use href="#i-arrow" /></svg>
-            </button>
+              <input
+                class="file-overlay-input import-file-input"
+                type="file"
+                accept=".zip,.json,application/zip,application/json"
+                aria-label="导入 ZIP 或 JSON 备份"
+              />
+            </label>
             <button class="data-action" id="refreshDataBtn" type="button">
               <span class="action-icon"><svg class="icon"><use href="#i-refresh" /></svg></span>
               <span><strong>重新载入</strong><small>从本地数据库重新读取最新数据</small></span>
@@ -954,7 +973,7 @@
           </div>
           <div class="diag-panel" id="diagPanel" hidden>
             <div class="diag-toolbar">
-              <span><b id="diagCount">0</b> 条 · v1.7.1</span>
+              <span><b id="diagCount">0</b> 条 · v1.7.2</span>
               <div class="diag-tools">
                 <button class="diag-tool" id="diagRefreshBtn" type="button">刷新</button>
                 <button class="diag-tool" id="diagCopyBtn" type="button">复制</button>
@@ -1056,7 +1075,6 @@
       </div>
     </dialog>
 
-    <input type="file" id="importFile" accept=".zip,.json,application/zip,application/json" hidden />
     <div class="toasts" id="toasts" role="status" aria-live="polite" popover="manual"></div>
 
     <script type="module" src="js/app.js"></script>
